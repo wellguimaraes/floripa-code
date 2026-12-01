@@ -11,6 +11,7 @@ import {
 
 import type { Vec3 } from "../definition/types";
 import { CharacterModel } from "./CharacterModel";
+import { KeepColorContext } from "./contrast";
 import { CharacterGlow } from "./lighting";
 import { drawSoon } from "./frames";
 import { geometry } from "./geometries";
@@ -163,16 +164,19 @@ export function Abduction(props: {
           rotation-y={figure.facing}
           visible={!arriving}
         >
-          <Suspense fallback={null}>
-            <CharacterGlow>
-              <CharacterModel
-                pose="stand"
-                shades={figure.shades}
-                isWalking={() => false}
-                headItem={figure.hat === null ? undefined : <Hat style={figure.hat} />}
-              />
-            </CharacterGlow>
-          </Suspense>
+          {/* Characters keep their colours at any contrast, hat included, as on the island. */}
+          <KeepColorContext value>
+            <Suspense fallback={null}>
+              <CharacterGlow>
+                <CharacterModel
+                  pose="stand"
+                  shades={figure.shades}
+                  isWalking={() => false}
+                  headItem={figure.hat === null ? undefined : <Hat style={figure.hat} />}
+                />
+              </CharacterGlow>
+            </Suspense>
+          </KeepColorContext>
         </group>
       ))}
       {beams.map((beam, index) => (
