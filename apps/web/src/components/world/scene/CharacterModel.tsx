@@ -87,8 +87,6 @@ export function CharacterModel(props: {
   readonly raiseHands?: boolean;
   /** Holds the right arm out ahead while standing still, e.g. to hold a fishing rod. */
   readonly reachHand?: boolean;
-  /** Sitting, hangs the legs down over a drop ahead and swings them, e.g. off a pier's edge. */
-  readonly dangleLegs?: boolean;
   /** Keeps the head turned toward this, glancing around now and then, e.g. a fishing bobber. */
   readonly watch?: React.RefObject<Object3D | null> | undefined;
   /** Receives the right hand, so the caller can tie things to it. */
@@ -97,7 +95,7 @@ export function CharacterModel(props: {
   readonly opacity?: number;
 }) {
   const { pose, shades, isWalking, handItem, headItem, handRef, watch } = props;
-  const { raiseHand = false, raiseHands = false, reachHand = false, dangleLegs = false } = props;
+  const { raiseHand = false, raiseHands = false, reachHand = false } = props;
   const { opacity = 1 } = props;
   const gltf = useLoader(GLTFLoader, MODEL_URL);
   const invalidate = useThree((state) => state.invalidate);
@@ -162,10 +160,6 @@ export function CharacterModel(props: {
       seed: scene.id * 3.7,
       arm: bones(scene, ["upperarm.r", "lowerarm.r", "wrist.r"]),
       armLeft: bones(scene, ["upperarm.l", "lowerarm.l", "wrist.l"]),
-      legs: [
-        bones(scene, ["upperleg.l", "lowerleg.l", "foot.l"]),
-        bones(scene, ["upperleg.r", "lowerleg.r", "foot.r"]),
-      ],
     };
   }, [gltf, opacity]);
 
@@ -209,7 +203,7 @@ export function CharacterModel(props: {
       invalidate();
     },
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Any change to the pose or its overrides redraws it.
-    [rig, pose, raiseHand, raiseHands, reachHand, dangleLegs, watch, invalidate],
+    [rig, pose, raiseHand, raiseHands, reachHand, watch, invalidate],
   );
   // Effects can re-run while refs survive (hot reload, strict mode), so forget
   // the stopped clip too; the next frame starts it again instead of leaving the
@@ -261,15 +255,8 @@ export function CharacterModel(props: {
       raiseArm(rig.armLeft);
     } else if (raiseHand) raiseArm(rig.arm);
     else if (reachHand && !walking) reachArm(rig.arm);
-    // Held still, the legs hang straight and the head looks ahead: time 0 kicks and glances nowhere.
+    // Held still, the head looks ahead: time 0 glances nowhere.
     const time = still ? 0 : state.clock.elapsedTime + rig.seed;
-    if (dangleLegs && pose === "slump" && !walking) {
-      rig.legs.forEach((leg, index) => {
-        // The legs kick in turn.
-        const kick = still ? 0 : Math.sin((time / KICK_SECONDS) * Math.PI * 2 + index * Math.PI);
-        dangleLeg(leg, rig.scene, kick);
-      });
-    }
     const target = watch?.current;
     if (target && rig.head !== null && rig.headRest !== null && !walking) {
       watchTarget(rig.head, rig.headRest, target, time);
@@ -392,7 +379,6 @@ const shoulder = new Vector3();
 const torso = new Vector3();
 const reach = new Vector3();
 const forward = new Vector3();
-const across = new Vector3();
 
 /** Points the arm up and a little outward, e.g. to hold a balloon. */
 function raiseArm(arm: ReadonlyArray<Object3D | null>): void {
@@ -441,26 +427,6 @@ function spreadArm(arm: ReadonlyArray<Object3D | null>, head: Object3D | null): 
   pointLimb(arm, reach.normalize());
 }
 
-/** Seconds for one swing of a dangling leg, out and back. */
-const KICK_SECONDS = 1.8;
-
-/**
- * Thigh out ahead, shin hanging down: sitting on an edge, from the
- * floor-sitting clip. `kick`, from -1 to 1, swings the shin back and out.
- */
-function dangleLeg(leg: ReadonlyArray<Object3D | null>, body: Object3D, kick: number): void {
-  forward.set(0, 0, 1).applyQuaternion(body.getWorldQuaternion(parentWorld));
-  forward.y = 0;
-  forward.normalize();
-  reach.copy(forward).setY(-0.2).normalize();
-  across
-    .copy(forward)
-    .multiplyScalar(0.25 + 0.3 * kick)
-    .setY(-1)
-    .normalize();
-  pointLimb(leg, reach, across);
-}
-
 /** Seconds between chances to look away from what the head watches. */
 const GLANCE_EVERY = 7;
 /** How far a glance turns the head aside, in radians. */
@@ -504,25 +470,20 @@ function watchTarget(head: Object3D, rest: Quaternion, target: Object3D, time: n
 }
 
 /**
- * Turns each bone of an arm or leg, after the clip has posed it, so the next
- * joint sits straight along `direction` (in world space), or the forearm or
- * shin along `forearm` when given. Works from joint positions, so it needs no
- * knowledge of the rig's bone axes.
+ * Turns each bone of an arm, after the clip has posed it, so the next joint
+ * sits straight along `direction` (in world space). Works from joint
+ * positions, so it needs no knowledge of the rig's bone axes.
  */
-export function pointLimb(
-  arm: ReadonlyArray<Object3D | null>,
-  direction: Vector3,
-  forearm: Vector3 = direction,
-): void {
+export function pointLimb(arm: ReadonlyArray<Object3D | null>, direction: Vector3): void {
   const [upper, lower, wrist] = arm;
   if (!upper || !lower || !wrist) return;
-  for (const [bone, child, toward] of [
-    [upper, lower, direction],
-    [lower, wrist, forearm],
+  for (const [bone, child] of [
+    [upper, lower],
+    [lower, wrist],
   ] as const) {
     bone.updateWorldMatrix(true, false);
     along.copy(child.position).normalize().applyQuaternion(bone.getWorldQuaternion(boneWorld));
-    turn.setFromUnitVectors(along, toward).multiply(boneWorld);
+    turn.setFromUnitVectors(along, direction).multiply(boneWorld);
     bone.parent!.getWorldQuaternion(parentWorld);
     bone.quaternion.copy(parentWorld.invert().multiply(turn));
   }

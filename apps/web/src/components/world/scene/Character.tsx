@@ -81,7 +81,6 @@ interface Ghost {
   /** The activity's own pose, which a seat does not change: a wave still raises both arms. */
   readonly activityPose: Pose;
   readonly fishing: boolean;
-  readonly ledge: boolean;
   /** The character arrived: the copy fades out, and takes no more clicks. */
   readonly leaving?: boolean;
 }
@@ -229,7 +228,6 @@ export function Character(props: {
           pose: "stand",
           activityPose: "stand",
           fishing: false,
-          ledge: false,
         });
       }
       startWalk(root.current, [startAt, ...current.route], ground);
@@ -262,7 +260,6 @@ export function Character(props: {
       pose: previous.seat === undefined ? lastActivityPose.current : "slump",
       activityPose: lastActivityPose.current,
       fishing: previous.fishing === true,
-      ledge: previous.ledge === true,
     };
     current.route = [];
     for (const to of [...stops, placement.position]) {
@@ -442,7 +439,6 @@ export function Character(props: {
               raiseHand={intent.balloon !== undefined}
               raiseHands={activity.pose === "wave"}
               reachHand={placement.fishing === true}
-              dangleLegs={placement.ledge === true}
               watch={placement.fishing === true ? bobber : undefined}
               handRef={hand}
               handItem={
@@ -509,7 +505,6 @@ export function Character(props: {
                 isWalking={() => false}
                 raiseHands={ghost.activityPose === "wave"}
                 reachHand={ghost.fishing}
-                dangleLegs={ghost.ledge}
                 headItem={hat === null ? undefined : <Hat style={hat} />}
                 opacity={GHOST_OPACITY}
               />

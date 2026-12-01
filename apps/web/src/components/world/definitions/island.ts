@@ -98,25 +98,32 @@ export const ISLAND_SIZES = [8, 12, 16].map((piles) => ({ piles, restSpots: pile
 // Seat height of the loungers on the beach (see the `beachChair` prop).
 const LOUNGER_SEAT = 0.4;
 
-// The pier curves along the shore at the left end of the beach, from just up
-// the sand out over the shallows. Its seats line the outer edge, facing the
-// sea: agents sit on the edge, legs and rods over the water.
-const PIER_ANGLE = (91 * Math.PI) / 180;
+// The beach's towels lie on an arc round the island's middle, between these
+// angles in degrees, spread across the front of the island from the pier to
+// the manager: where the shore runs further away from the camera they would
+// hide each other.
+const BEACH_RADIUS = 8.2;
+const BEACH_FROM = -35;
+const BEACH_TO = 61;
+
+/** A towel with a lounger every third spot, counted round the row from its right end. */
+const furnish = (slot: WorldSlot, index: number): WorldSlot =>
+  index % 3 === 1
+    ? { ...slot, prop: "beachChair", seat: LOUNGER_SEAT }
+    : { ...slot, prop: "towel" };
+
+// The pier curves along the shore past the left end of the beach, from just up
+// the sand out over the shallows. Its seats carry the beach's row of towels and
+// loungers on round the shore, as far apart, and their occupants fish off it.
+const PIER_SEATS = 4;
 /** How far up the sand the pier starts, from the shore. */
 const PIER_LANDING = 1;
-/**
- * How far round the shore the pier reaches either side of `PIER_ANGLE`, in
- * degrees: up to the palm on its left, and short of the beach's last towel
- * on its right.
- */
-const PIER_RIGHT = 19;
-const PIER_LEFT = 9;
-/** Round the shore, in degrees, inside the pier's reach. */
-const PIER_SEATS = [96, 89, 82, 75];
 /** How far the pier's deck reaches out from the sand onto the water. */
 const PIER_WIDTH = 2.4;
-/** Out from the pier's inner edge, so a sitter's knees reach just past its outer edge. */
-const PIER_SEAT_OUT = PIER_WIDTH - 0.3;
+/** Out from the pier's inner edge, so a towel's length lies on the deck. */
+const PIER_SEAT_OUT = 1.5;
+/** Deck left past the end seats, round the shore. */
+const PIER_END = 0.8;
 /** The top of the pier's deck. */
 const PIER_DECK = 0.02;
 
@@ -146,17 +153,31 @@ function island(size: (typeof ISLAND_SIZES)[number], sizeIndex: number): WorldDe
 
   // The pier's inner edge, round the island's middle.
   const pierRadius = 9.5 * scale - PIER_LANDING;
-  const pierSeats: WorldSlot[] = PIER_SEATS.map((degrees) => {
-    const angle = (degrees * Math.PI) / 180;
-    const out = pierRadius + PIER_SEAT_OUT;
-    return {
-      position: [out * Math.cos(angle), 0, out * Math.sin(angle)],
-      facing: Math.PI / 2 - angle,
-      seat: PIER_DECK,
-      ledge: true,
-      fishing: true,
-    };
-  });
+  const seatRadius = pierRadius + PIER_SEAT_OUT;
+  // The beach's spacing between towels, along the shore, in radians round the seats' circle.
+  const beachStep = (((BEACH_TO - BEACH_FROM) / (size.restSpots - 1)) * Math.PI) / 180;
+  const seatStep = (BEACH_RADIUS * scale * beachStep) / seatRadius;
+  const beachEnd = (BEACH_TO * Math.PI) / 180;
+  const seatAngles = Array.from(
+    { length: PIER_SEATS },
+    (_, index) => beachEnd + (index + 1) * seatStep,
+  );
+  const pierAngle = (seatAngles[0]! + seatAngles.at(-1)!) / 2;
+  // Either side of the pier's middle, along its inner edge.
+  const pierReach =
+    pierRadius * ((seatAngles.at(-1)! - seatAngles[0]!) / 2 + PIER_END / seatRadius);
+  const pierSeats: WorldSlot[] = seatAngles
+    .map((angle, index) =>
+      furnish(
+        {
+          position: [seatRadius * Math.cos(angle), PIER_DECK, seatRadius * Math.sin(angle)],
+          facing: Math.PI / 2 - angle,
+          fishing: true,
+        },
+        size.restSpots + index,
+      ),
+    )
+    .toReversed();
 
   return {
     terrain: [
@@ -170,7 +191,8 @@ function island(size: (typeof ISLAND_SIZES)[number], sizeIndex: number): WorldDe
       prop("palm", 3.4, -8.2, 0.4),
       prop("palm", 4.6, -7.6, 1.3),
       prop("palm", -0.8, -9, 3.6),
-      prop("palm", -2.3, 8.7, 5),
+      // Just past the pier's left end.
+      prop("palm", -3.95, 8.1, 5),
       // Big rocks at the waterline round the far-left shore.
       ...[153, 168, 183].map((degrees, index) =>
         prop(
@@ -182,14 +204,9 @@ function island(size: (typeof ISLAND_SIZES)[number], sizeIndex: number): WorldDe
       ),
       {
         kind: "pier",
-        position: [pierRadius * Math.cos(PIER_ANGLE), 0, pierRadius * Math.sin(PIER_ANGLE)],
-        facing: Math.PI / 2 - PIER_ANGLE,
-        arc: {
-          radius: pierRadius,
-          left: (pierRadius * PIER_LEFT * Math.PI) / 180,
-          right: (pierRadius * PIER_RIGHT * Math.PI) / 180,
-          width: PIER_WIDTH,
-        },
+        position: [pierRadius * Math.cos(pierAngle), 0, pierRadius * Math.sin(pierAngle)],
+        facing: Math.PI / 2 - pierAngle,
+        arc: { radius: pierRadius, left: pierReach, right: pierReach, width: PIER_WIDTH },
       },
       // Street lamps for the night, clear of every spot, road, and walk at every
       // size: by the pier, off its deck, and round the shore, off the lawn.
@@ -225,27 +242,27 @@ function island(size: (typeof ISLAND_SIZES)[number], sizeIndex: number): WorldDe
         // Agents who stopped last sit furthest right, so both lists below run
         // left to right on screen (falling angles on the arcs).
         lineUp: true,
-        // Towels with a lounger every third spot, spread across the front of the
-        // island from the pier to the manager: where the shore runs further away
-        // from the camera they would hide each other.
-        slots: arc({ radius: 8.2 * scale, degrees: spread(-35, 61, size.restSpots) })
-          .map((slot, index) =>
-            index % 3 === 1 ? { ...slot, prop: "beachChair" as const, seat: LOUNGER_SEAT } : slot,
-          )
+        slots: arc({
+          radius: BEACH_RADIUS * scale,
+          degrees: spread(BEACH_FROM, BEACH_TO, size.restSpots),
+        })
+          .map(furnish)
           .toReversed(),
         // A row behind the towels, where the shore faces the camera: there, behind
         // also means higher on screen, so the front row hides no one.
         spillover: arc({ radius: 6.5 * scale, degrees: spread(60, 0, 8) }),
       },
-      // Agents idle for over a day go fishing: off the pier's edge first, then
-      // the far shore, sitting on the sand between the trees and palms.
+      // Agents idle for over a day go fishing: on the pier first, lined up like
+      // the beach, oldest furthest left, then the far shore, sitting on the sand
+      // between the trees and palms.
       pier: {
         kind: "fixed",
         entry: "beach-path",
+        lineUp: true,
         slots: pierSeats,
         spillover: arc({
           radius: 8.9 * scale,
-          degrees: [118, 132, 162, 174, 202, 215, 242, 254],
+          degrees: [124, 134, 162, 174, 202, 215, 242, 254],
         }).map((slot) => ({ ...slot, fishing: true })),
       },
       // The wide sand behind the beach, between the palms and the lawn.
