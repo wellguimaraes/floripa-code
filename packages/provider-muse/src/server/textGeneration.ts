@@ -21,6 +21,7 @@ import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
+  buildThreadSummaryPrompt,
   buildThreadTitleDriftPrompt,
   buildThreadTitlePrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
@@ -353,11 +354,22 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     const title = generated.movedOn ? sanitizeThreadTitle(generated.title) : "";
     return { title: title === "" || title === "New thread" ? null : title };
   });
+  const generateThreadSummary: ProviderTextGeneration["generateThreadSummary"] = Effect.fn(
+    "MuseTextGeneration.generateThreadSummary",
+  )(function* (input) {
+    const generated = yield* runMuseJson({
+      operation: "generateThreadSummary",
+      ...buildThreadSummaryPrompt(input),
+      modelSelection: input.modelSelection,
+    });
+    return { summary: generated.summary.trim() };
+  });
   return {
     generateCommitMessage,
     generatePrContent,
     generateBranchName,
     generateThreadTitle,
     detectThreadTitleDrift,
+    generateThreadSummary,
   } satisfies ProviderTextGeneration;
 });

@@ -105,6 +105,7 @@ import { useArchiveThreadWithConfirm } from "../hooks/useThreadActionMenu";
 import {
   deriveProviderSubagentStatus,
   deriveReportedModelSelection,
+  deriveVisibleIdleSummary,
   formatModelSelectionEffort,
   presentPendingBackgroundWork,
   presentProviderGoal,
@@ -475,6 +476,7 @@ import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
+import { ThreadIdleSummary } from "./chat/ThreadIdleSummary";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveTimelineIsAtEnd, worktreeSetupAgentStarted } from "./chat/MessagesTimeline.logic";
@@ -7267,14 +7269,17 @@ export default function ChatView(props: ChatViewProps) {
   ]);
   // Thread state sits at the end of the timeline, above the settled/snoozed line.
   // Memoized: it is the timeline's list footer, and a new element re-renders that footer.
+  const idleSummaryText =
+    serverProjection && !isWorking ? deriveVisibleIdleSummary(serverProjection) : null;
   const timelineFooter = useMemo(
     () => (
       <>
+        {idleSummaryText ? <ThreadIdleSummary text={idleSummaryText} /> : null}
         <ThreadNow attention={childInputNowItem} work={backgroundWorkCard} goal={goalNowItem} />
         {threadStatusLine}
       </>
     ),
-    [backgroundWorkCard, childInputNowItem, goalNowItem, threadStatusLine],
+    [backgroundWorkCard, childInputNowItem, goalNowItem, idleSummaryText, threadStatusLine],
   );
   const activeThreadHasCompactableConversation = serverVisibleTurnItems.some(
     ({ item }) =>

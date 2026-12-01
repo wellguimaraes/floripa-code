@@ -456,6 +456,13 @@ export const OrchestrationV2AppThread = Schema.Struct({
       }),
     ),
   ),
+  /**
+   * Recap written after the thread sat idle following `runId`. Clients show it
+   * only while that run is still the thread's latest, so new work hides it.
+   */
+  idleSummary: Schema.optional(
+    Schema.NullOr(Schema.Struct({ runId: RunId, text: TrimmedNonEmptyString })),
+  ),
   /** Latest accepted rollback. Only its failure is recorded in `rollbackFailure`. */
   rollbackRequestId: Schema.optional(CommandId),
   /** Latest rollback that failed after every retry; cleared when the next rollback starts. */
@@ -3249,6 +3256,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
         notification: OrchestrationV2Notification,
       }),
     ),
+  }),
+  /** Records the idle recap written after `runId`; ignored once a newer run exists. */
+  Schema.Struct({
+    type: Schema.Literal("thread.idle-summary.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    text: TrimmedNonEmptyString,
   }),
   /** Records that the provider rollback `requestId` failed for good. */
   Schema.Struct({

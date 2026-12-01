@@ -218,6 +218,7 @@ it.effect(
           getThread: () => Ref.get(projection).pipe(Effect.map((state) => state.thread)),
           getSettlementCandidates: () => Effect.die("unused getSettlementCandidates"),
           getThreadsWithPullRequests: () => Effect.die("unused getThreadsWithPullRequests"),
+          getIdleSummaryCandidates: () => Effect.die("unused getIdleSummaryCandidates"),
           getLiveThreadCheckouts: () => Effect.die("unused getLiveThreadCheckouts"),
           getThreadProjection: () => Effect.die("control effects must not load transcript"),
           getTurnStartContext: () => Effect.die("unused"),

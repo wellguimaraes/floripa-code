@@ -175,6 +175,11 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.detectThreadTitleDrift(input),
         v2: v2.detectThreadTitleDrift(input),
       }),
+    generateThreadSummary: (input) =>
+      byOpenCodeRuntime(probe.get, {
+        v1: v1.generateThreadSummary(input),
+        v2: v2.generateThreadSummary(input),
+      }),
   };
 }
 

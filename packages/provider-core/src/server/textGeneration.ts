@@ -89,6 +89,21 @@ export interface ThreadTitleDriftResult {
   title: string | null;
 }
 
+export interface ThreadSummaryGenerationInput {
+  cwd: string;
+  title: string;
+  /** The conversation, already trimmed to fit, oldest first. */
+  conversation: string;
+  /** The agent's last reply, which says where the work stands. */
+  latestReply: string;
+  /** What model and provider to use for generation. */
+  modelSelection: ModelSelection;
+}
+
+export interface ThreadSummaryGenerationResult {
+  summary: string;
+}
+
 /** Commit, change request, branch, and title generation backed by one provider instance. */
 export interface ProviderTextGeneration {
   /**
@@ -121,4 +136,9 @@ export interface ProviderTextGeneration {
   readonly detectThreadTitleDrift: (
     input: ThreadTitleDriftInput,
   ) => Effect.Effect<ThreadTitleDriftResult, TextGenerationError>;
+
+  /** Recap an idle thread so the user can pick it up again at a glance. */
+  readonly generateThreadSummary: (
+    input: ThreadSummaryGenerationInput,
+  ) => Effect.Effect<ThreadSummaryGenerationResult, TextGenerationError>;
 }

@@ -27,6 +27,7 @@ import {
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadRuntime,
+  deriveVisibleIdleSummary,
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
 import { threadRuntimeCanArchive, type ThreadRuntimeSummary } from "./models.ts";
@@ -716,5 +717,32 @@ describe("presentProviderGoal", () => {
     expect(
       presentProviderGoal({ objective: "All tests pass", status: "active" }, false).title,
     ).toBe("Goal set");
+  });
+});
+
+describe("deriveVisibleIdleSummary", () => {
+  const recapped = run("run-recapped", 1, "completed");
+  const projection = (runs: ReadonlyArray<ReturnType<typeof run>>) => ({
+    thread: { ...v2Projection.thread, idleSummary: { runId: recapped.id, text: "Recap." } },
+    runs,
+  });
+
+  it("shows the recap while its run is the latest", () => {
+    expect(deriveVisibleIdleSummary(projection([recapped]))).toBe("Recap.");
+    // A queued message the user cancelled before it started is not new work.
+    expect(
+      deriveVisibleIdleSummary(
+        projection([recapped, { ...run("run-dropped", 2, "cancelled"), startedAt: null }]),
+      ),
+    ).toBe("Recap.");
+  });
+
+  it("hides the recap once newer work exists", () => {
+    expect(deriveVisibleIdleSummary(projection([recapped, run("run-queued", 2, "queued")]))).toBe(
+      null,
+    );
+    expect(deriveVisibleIdleSummary(projection([recapped, run("run-next", 2, "completed")]))).toBe(
+      null,
+    );
   });
 });

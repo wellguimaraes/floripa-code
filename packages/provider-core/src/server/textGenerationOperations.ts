@@ -18,6 +18,7 @@ import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
+  buildThreadSummaryPrompt,
   buildThreadTitleDriftPrompt,
   buildThreadTitlePrompt,
 } from "./textGenerationPrompts.ts";
@@ -163,11 +164,24 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
     return { title: title === "" || title === "New thread" ? null : title };
   });
 
+  const generateThreadSummary: ProviderTextGeneration["generateThreadSummary"] = Effect.fn(
+    `${name}.generateThreadSummary`,
+  )(function* (input) {
+    const generated = yield* run({
+      operation: "generateThreadSummary",
+      cwd: input.cwd,
+      modelSelection: input.modelSelection,
+      ...buildThreadSummaryPrompt(input),
+    });
+    return { summary: generated.summary.trim() };
+  });
+
   return {
     generateCommitMessage,
     generatePrContent,
     generateBranchName,
     generateThreadTitle,
     detectThreadTitleDrift,
+    generateThreadSummary,
   } satisfies ProviderTextGeneration;
 }

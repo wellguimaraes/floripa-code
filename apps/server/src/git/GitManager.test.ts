@@ -343,6 +343,7 @@ function createTextGeneration(
         title: "Update workflow",
       }),
     detectThreadTitleDrift: () => Effect.succeed({ title: null }),
+    generateThreadSummary: () => Effect.succeed({ summary: "" }),
     ...overrides,
   };
 
@@ -392,6 +393,7 @@ function createTextGeneration(
         ),
       ),
     detectThreadTitleDrift: (input) => implementation.detectThreadTitleDrift(input),
+    generateThreadSummary: (input) => implementation.generateThreadSummary(input),
   };
 }
 

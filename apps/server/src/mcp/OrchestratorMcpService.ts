@@ -72,6 +72,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { idleSummaryRun } from "../orchestration-v2/IdleSummary.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   subagentResultForRun,
@@ -730,6 +731,11 @@ function threadDetail(
             requestId: projection.thread.titleRegeneration.requestId,
             startedAt: DateTime.formatIso(projection.thread.titleRegeneration.startedAt),
           },
+    idleSummary:
+      projection.thread.idleSummary &&
+      idleSummaryRun(projection.runs)?.id === projection.thread.idleSummary.runId
+        ? projection.thread.idleSummary.text
+        : null,
     branch: projection.thread.branch,
     worktreePath: projection.thread.worktreePath,
     parentThreadId: projection.thread.lineage.parentThreadId,

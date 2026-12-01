@@ -164,9 +164,11 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     );
 
     const runClaudeCommand = Effect.fn("runClaudeJson.runClaudeCommand")(function* () {
-      // Titles need only the supplied prompt, not configuration from the checkout.
+      // Titles and recaps need only the supplied prompt, not configuration from the checkout.
       const workingDirectory =
-        operation === "generateThreadTitle" || operation === "detectThreadTitleDrift"
+        operation === "generateThreadTitle" ||
+        operation === "detectThreadTitleDrift" ||
+        operation === "generateThreadSummary"
           ? yield* fileSystem
               .makeTempDirectoryScoped({ prefix: "floripacode-claude-title-" })
               .pipe(

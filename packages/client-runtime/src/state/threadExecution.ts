@@ -94,6 +94,24 @@ export function deriveLatestThreadRun(
 }
 
 /**
+ * The idle recap while the run it follows is still the thread's latest. Any new
+ * work, even a message still queued, hides it. As on the server, a queued
+ * message cancelled before it started is not new work.
+ */
+export function deriveVisibleIdleSummary(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+): string | null {
+  const summary = projection.thread.idleSummary;
+  if (!summary) return null;
+  let latest: OrchestrationV2ThreadProjection["runs"][number] | undefined;
+  for (const run of projection.runs) {
+    if (run.status === "cancelled" && run.startedAt === null) continue;
+    if (latest === undefined || run.ordinal > latest.ordinal) latest = run;
+  }
+  return latest?.id === summary.runId ? summary.text : null;
+}
+
+/**
  * Returns the run that owns live provider work, falling back to the newest run
  * once the thread is idle. A newer queued run must not make an older executing
  * run look settled in clients that render per-run activity.

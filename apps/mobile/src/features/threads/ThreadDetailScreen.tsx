@@ -124,6 +124,7 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
+import { IdleSummaryCard } from "./IdleSummaryCard";
 import {
   FLOATING_WORKING_CONTROL_COVERAGE,
   FloatingWorkingControl,
@@ -192,6 +193,8 @@ export interface ThreadDetailScreenProps {
   /** Progressive history controls for oversized mobile thread opens. */
   readonly historyControls?: ThreadFeedHistoryControls;
   readonly activeThreadBusy: boolean;
+  /** Recap of the idle thread, or null while there is newer work or none was written. */
+  readonly idleSummary: string | null;
   readonly canStopThread: boolean;
   /** Set while a queued message is open in the composer for editing. */
   readonly queuedRunEdit: QueuedRunEdit | null;
@@ -433,6 +436,8 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
   const selectedThreadKeyRef = useRef(selectedThreadKey);
   const lastScrolledSubmittedMessageIdRef = useRef<MessageId | null>(null);
   const [composerExpanded, setComposerExpanded] = useState(false);
+  // Dismissal holds for this recap only; the next idle stretch shows its own.
+  const [dismissedIdleSummary, setDismissedIdleSummary] = useState<string | null>(null);
   const [composerFocused, setComposerFocused] = useState(false);
   const handleComposerFocusChange = useCallback(
     (focused: boolean) => {
@@ -1282,6 +1287,20 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
                           voiceInputSession.cancel(props.composerDraftKey);
                           props.onCancelQueuedRunEdit();
                         }}
+                      />
+                    </Animated.View>
+                  ) : null}
+                  {props.idleSummary !== null &&
+                  props.idleSummary !== dismissedIdleSummary &&
+                  props.queuedRunEdit === null ? (
+                    <Animated.View
+                      className="shrink-0"
+                      entering={FadeInDown.duration(180)}
+                      exiting={FadeOut.duration(120)}
+                    >
+                      <IdleSummaryCard
+                        text={props.idleSummary}
+                        onDismiss={() => setDismissedIdleSummary(props.idleSummary)}
                       />
                     </Animated.View>
                   ) : null}

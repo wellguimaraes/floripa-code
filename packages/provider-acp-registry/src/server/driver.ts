@@ -84,6 +84,7 @@ const makeUnsupportedTextGeneration = (): ProviderTextGeneration => {
     generateBranchName: () => unsupported("generateBranchName"),
     generateThreadTitle: () => unsupported("generateThreadTitle"),
     detectThreadTitleDrift: () => unsupported("detectThreadTitleDrift"),
+    generateThreadSummary: () => unsupported("generateThreadSummary"),
   };
 };
 

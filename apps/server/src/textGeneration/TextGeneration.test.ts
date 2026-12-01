@@ -33,6 +33,8 @@ const makeStubTextGeneration = (
     generateThreadTitle: () => Effect.die("generateThreadTitle stub not configured for this test"),
     detectThreadTitleDrift: () =>
       Effect.die("detectThreadTitleDrift stub not configured for this test"),
+    generateThreadSummary: () =>
+      Effect.die("generateThreadSummary stub not configured for this test"),
     ...overrides,
   });
 

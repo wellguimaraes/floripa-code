@@ -112,6 +112,13 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
 export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
 const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 3;
 
+/** How long a thread sits idle before it gets a recap: off, or one of these. */
+export const THREAD_IDLE_SUMMARY_AFTER_MINUTES = [30, 60, 120, 240, 480] as const;
+export const ThreadIdleSummaryAfterMinutes = Schema.Number.check(
+  Schema.isBetween({ minimum: 15, maximum: 24 * 60 }),
+);
+export type ThreadIdleSummaryAfterMinutes = typeof ThreadIdleSummaryAfterMinutes.Type;
+
 export const MAX_SNOOZE_PRESET_MINUTES = 30 * 24 * 60;
 export const MAX_SNOOZE_PRESETS = 8;
 export const SnoozePresetDay = Schema.Literals([
@@ -1428,6 +1435,10 @@ export const ServerSettings = Schema.Struct({
   threadRetitleProvider: ForwardCompatibleNullable(ThreadRetitleProvider).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** Recap a thread once it sat idle this many minutes after a run; null turns recaps off. */
+  threadIdleSummaryAfterMinutes: Schema.NullOr(ThreadIdleSummaryAfterMinutes).pipe(
+    Schema.withDecodingDefault(Effect.succeed(120)),
+  ),
   sourceControlWritingStyle: SourceControlWritingStyleSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -1753,6 +1764,7 @@ export const ServerSettingsPatch = Schema.Struct({
   removeAgentCreditsOnMerge: Schema.optionalKey(Schema.Boolean),
   autoRetitleThreads: Schema.optionalKey(Schema.Boolean),
   threadRetitleProvider: Schema.optionalKey(Schema.NullOr(ThreadRetitleProvider)),
+  threadIdleSummaryAfterMinutes: Schema.optionalKey(Schema.NullOr(ThreadIdleSummaryAfterMinutes)),
   sourceControlWritingStyle: Schema.optionalKey(
     Schema.Struct({
       mode: Schema.optionalKey(SourceControlWritingStyleMode),

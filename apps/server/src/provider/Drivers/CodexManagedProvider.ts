@@ -262,6 +262,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       protect("generateThreadTitle", nativeGeneration.generateThreadTitle(value)),
     detectThreadTitleDrift: (value) =>
       protect("detectThreadTitleDrift", nativeGeneration.detectThreadTitleDrift(value)),
+    generateThreadSummary: (value) =>
+      protect("generateThreadSummary", nativeGeneration.generateThreadSummary(value)),
   };
   return {
     instanceId,

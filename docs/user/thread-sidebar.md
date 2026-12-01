@@ -187,6 +187,15 @@ rules to connected environments that support shared settings. Offline environmen
 and older servers keep their previous values. Changing a rule does not reopen
 already settled threads.
 
+## Catch up on idle threads
+
+When a thread sits idle for two hours after the agent finishes, Floripa Code writes a short
+recap at the end of the chat: what you asked for, where the work stands, and what is still
+open. It disappears as soon as you send another message. Recaps use the text generation model
+and cover threads that went idle in the last three days.
+
+Change the wait or turn recaps off in **Settings → Providers → Thread recaps** on web and desktop.
+
 ## Link a pull request
 
 The server finds the PR for each unsettled thread's saved branch, even when your

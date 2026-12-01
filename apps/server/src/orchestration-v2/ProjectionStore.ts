@@ -1,3 +1,4 @@
+import { idleSummaryRun } from "./IdleSummary.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Stream from "effect/Stream";
 import { makeThreadFind, findProjectedThreadItems } from "./ThreadFind.ts";
@@ -173,6 +174,12 @@ export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
   "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "pullRequests"
 >;
+
+/** A thread due for an idle recap, and the ended run the recap follows. */
+export interface ProjectionIdleSummaryCandidate {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+}
 
 /** Where a live thread works: its own worktree, or the project's checkout when null. */
 export interface ProjectionThreadCheckout {
@@ -422,6 +429,15 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadsWithPullRequests: (
     threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ProjectionThreadPullRequests>, ProjectionStoreV2Error>;
+  /**
+   * Live, non-subagent threads whose latest run ended after `endedAfter` and
+   * no later than `endedBefore`, with no recap for that run yet. Newest first.
+   */
+  readonly getIdleSummaryCandidates: (options: {
+    readonly endedAfter: DateTime.Utc;
+    readonly endedBefore: DateTime.Utc;
+    readonly limit: number;
+  }) => Effect.Effect<ReadonlyArray<ProjectionIdleSummaryCandidate>, ProjectionStoreV2Error>;
   /** Checkouts of active (not deleted, not archived) threads, without decoding payloads. */
   readonly getLiveThreadCheckouts: () => Effect.Effect<
     ReadonlyArray<ProjectionThreadCheckout>,
@@ -5628,6 +5644,41 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         );
       }).pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));
 
+    const getIdleSummaryCandidates: ProjectionStoreV2Shape["getIdleSummaryCandidates"] = (
+      options,
+    ) =>
+      sql<{ readonly thread_id: string; readonly run_id: string }>`
+        SELECT t.thread_id, r.run_id
+        FROM orchestration_v2_projection_threads t
+        JOIN orchestration_v2_projection_runs r ON r.run_id = (
+          SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+          WHERE latest.thread_id = t.thread_id
+            AND NOT (
+              latest.status = 'cancelled'
+              AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+            )
+          ORDER BY latest.ordinal DESC, latest.run_id DESC
+          LIMIT 1
+        )
+        WHERE t.deleted_at IS NULL
+          AND json_extract(t.payload_json, '$.archivedAt') IS NULL
+          AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+          AND r.status IN ('completed', 'interrupted', 'failed')
+          AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.endedAfter)})
+          AND julianday(r.completed_at) <= julianday(${DateTime.formatIso(options.endedBefore)})
+          AND json_extract(t.payload_json, '$.idleSummary.runId') IS NOT r.run_id
+        ORDER BY julianday(r.completed_at) DESC, t.thread_id ASC
+        LIMIT ${options.limit}
+      `.pipe(
+        Effect.map((rows) =>
+          rows.map((row): ProjectionIdleSummaryCandidate => ({
+            threadId: ThreadId.make(row.thread_id),
+            runId: RunId.make(row.run_id),
+          })),
+        ),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
     const getLiveThreadCheckouts: ProjectionStoreV2Shape["getLiveThreadCheckouts"] = () =>
       sql<{
         readonly id: string;
@@ -5988,6 +6039,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getThread,
       getSettlementCandidates,
       getThreadsWithPullRequests,
+      getIdleSummaryCandidates,
       getLiveThreadCheckouts,
       getThreadProjection,
       getTurnStartContext,
@@ -6177,6 +6229,35 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                 settled: thread.settledOverride === "settled",
               })),
           ),
+        ),
+      getIdleSummaryCandidates: (options) =>
+        Ref.get(replayState).pipe(
+          Effect.map((state) => {
+            const afterMs = DateTime.toEpochMillis(options.endedAfter);
+            const beforeMs = DateTime.toEpochMillis(options.endedBefore);
+            return [...state.projections.values()]
+              .flatMap(({ thread, runs }) => {
+                if (
+                  thread.deletedAt !== null ||
+                  thread.archivedAt !== null ||
+                  thread.lineage.relationshipToParent === "subagent"
+                ) {
+                  return [];
+                }
+                const run = idleSummaryRun(runs);
+                if (run === undefined || thread.idleSummary?.runId === run.id) return [];
+                const endedMs = DateTime.toEpochMillis(run.completedAt);
+                return endedMs > afterMs && endedMs <= beforeMs
+                  ? [{ threadId: thread.id, runId: run.id, endedMs }]
+                  : [];
+              })
+              .toSorted(
+                (left, right) =>
+                  right.endedMs - left.endedMs || left.threadId.localeCompare(right.threadId),
+              )
+              .slice(0, options.limit)
+              .map(({ threadId, runId }): ProjectionIdleSummaryCandidate => ({ threadId, runId }));
+          }),
         ),
       getLimitRecoveryCandidates: (options) =>
         Ref.get(replayState).pipe(

@@ -32,6 +32,8 @@ export type {
   ThreadTitleDriftResult,
   ThreadTitleGenerationInput,
   ThreadTitleGenerationResult,
+  ThreadSummaryGenerationInput,
+  ThreadSummaryGenerationResult,
 } from "@t3tools/provider-core/server/textGeneration";
 
 /**
@@ -46,7 +48,8 @@ type TextGenerationOp =
   | "generatePrContent"
   | "generateBranchName"
   | "generateThreadTitle"
-  | "detectThreadTitleDrift";
+  | "detectThreadTitleDrift"
+  | "generateThreadSummary";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -164,6 +167,10 @@ export const make = Effect.gen(function* () {
     detectThreadTitleDrift: (input) =>
       generate("detectThreadTitleDrift", input.modelSelection, (service, modelSelection) =>
         service.detectThreadTitleDrift({ ...input, modelSelection }),
+      ),
+    generateThreadSummary: (input) =>
+      generate("generateThreadSummary", input.modelSelection, (service, modelSelection) =>
+        service.generateThreadSummary({ ...input, modelSelection }),
       ),
   });
 });

@@ -749,6 +749,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "thread-idle-summary",
+    title: "Recap idle threads",
+    to: "/settings/providers",
+    providerSettingsOnly: true,
+    searchTerms: ["thread summary recap idle inactive remember catch up overview"],
+  },
+  {
     id: "agent-browser-access",
     title: "Agent browser access",
     to: "/settings/integrations",

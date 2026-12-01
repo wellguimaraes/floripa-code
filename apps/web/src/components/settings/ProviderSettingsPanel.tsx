@@ -92,6 +92,7 @@ import { ClaudeSignInRow } from "./ClaudeSignInRow";
 import { ExpandableText } from "./ExpandableText";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { UsageProviderSettings } from "./UsageProviderSettings";
+import { ThreadIdleSummarySettings } from "./ThreadIdleSummarySettings";
 import { ThreadRetitleSettings } from "./ThreadRetitleSettings";
 import { VoiceInputSettings } from "./VoiceInputSettings";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
@@ -364,7 +365,8 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
       (searchTargetId === searchableSetting("provider-health-check-interval").id ||
         searchTargetId === searchableSetting("usage-providers").id ||
         searchTargetId === searchableSetting("voice-openrouter-key").id ||
-        searchTargetId === searchableSetting("auto-retitle-threads").id) &&
+        searchTargetId === searchableSetting("auto-retitle-threads").id ||
+        searchTargetId === searchableSetting("thread-idle-summary").id) &&
       !selectedEnvironmentCanRenderSettings &&
       searchableEnvironmentId !== undefined
     ) {
@@ -1250,6 +1252,8 @@ export function EnvironmentProviderSettings({
       <VoiceInputSettings key={environmentId} environmentId={environmentId} readOnly={readOnly} />
 
       <ThreadRetitleSettings environmentId={environmentId} readOnly={readOnly} />
+
+      <ThreadIdleSummarySettings environmentId={environmentId} readOnly={readOnly} />
 
       <SettingsSection title="Advanced">
         <SettingsRow

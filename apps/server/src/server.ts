@@ -171,6 +171,7 @@ import * as ResourceCleanupService from "./orchestration-v2/ResourceCleanupServi
 import * as ProjectThreadCap from "./orchestration-v2/ProjectThreadCap.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
+import * as IdleSummaryService from "./orchestration-v2/IdleSummaryService.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
@@ -534,6 +535,19 @@ const layerIdleCompactionWorker = Layer.effectDiscard(
   IdleCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
+// Recaps threads that sat idle after their latest run, on a periodic sweep.
+const layerIdleSummaryWorker = Layer.effectDiscard(
+  IdleSummaryService.make.pipe(Effect.flatMap((service) => service.start())),
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectionStoreV2.layer,
+      ProjectStore.layer,
+      TextGeneration.layer.pipe(Layer.provide(layerSourceControlProviderRegistry)),
+    ),
+  ),
+);
+
 const layerThreadPullRequestWorker = Layer.effectDiscard(
   ThreadPullRequestService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(layerPullRequestService));
@@ -576,6 +590,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   HeldHooksWaker.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
+  layerIdleSummaryWorker,
   layerProjectThreadCapWorker,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   layerThreadPullRequestWorker,
