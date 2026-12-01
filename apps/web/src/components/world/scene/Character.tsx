@@ -54,6 +54,8 @@ function startWalk(root: Group | null, path: ReadonlyArray<Vec3>, ground: Ground
 const STRING_PX = 30;
 /** Where the hand is before the model loads, in the character's own units. */
 const FALLBACK_HAND: readonly [number, number, number] = [0.3, 1.5, 0];
+/** The bottom of the mark over a character's head (see `WorldIntent.effect`), in its own units. */
+const HEAD_MARK_Y = 1.7;
 /** Standing, the hitbox runs from the feet to just above the hat. */
 const HITBOX_CENTER_Y = 0.79;
 const handPoint = new Vector3();
@@ -139,6 +141,7 @@ export function Character(props: {
 
   const root = useRef<Group>(null);
   const balloon = useRef<Sprite>(null);
+  const headMark = useRef<Sprite>(null);
   const hand = useRef<Object3D | null>(null);
   const string = useMemo(() => {
     const line = new Line(
@@ -323,11 +326,15 @@ export function Character(props: {
         setTrail(null);
       }
     }
+    // Balloons and head marks keep one size on screen, so they stay easy to spot
+    // zoomed out: world size is pixels over zoom, less the character's own scale.
+    const unit = 1 / state.camera.zoom / group.scale.y;
+    if (headMark.current !== null) {
+      headMark.current.scale.setScalar(BALLOON_PX * unit);
+      headMark.current.position.set(0, HEAD_MARK_Y + (BALLOON_PX / 2) * unit, 0);
+    }
     if (balloon.current !== null) {
-      // Balloons keep one size on screen, so they stay easy to spot zoomed out:
-      // world size is pixels over zoom, less the character's own scale. The
-      // balloon floats a string's length above the raised hand.
-      const unit = 1 / state.camera.zoom / group.scale.y;
+      // The balloon floats a string's length above the raised hand.
       if (hand.current === null) handPoint.set(...FALLBACK_HAND);
       else group.worldToLocal(hand.current.getWorldPosition(handPoint));
       const balloonY = handPoint.y + (STRING_PX + BALLOON_PX / 2) * unit;
@@ -461,7 +468,15 @@ export function Character(props: {
               scale={scale}
             />
           ) : null}
-          {intent.effect === "cloud" ? <Cloud /> : null}
+          {intent.effect !== undefined ? (
+            <sprite ref={headMark} name={BALLOON_NAME} renderOrder={10} {...pointer}>
+              <spriteMaterial
+                map={balloonTexture(intent.effect)}
+                depthTest={false}
+                onUpdate={keepColors}
+              />
+            </sprite>
+          ) : null}
           {intent.balloon !== undefined ? (
             <>
               <primitive object={string} />
@@ -786,18 +801,6 @@ function NuggetPile({ count }: { readonly count: number }) {
         </mesh>
       ))}
     </>
-  );
-}
-
-function Cloud() {
-  return (
-    <group position-y={1.75}>
-      {[-0.14, 0, 0.14].map((x, index) => (
-        <mesh key={x} geometry={geometry.puff} position={[x, index === 1 ? 0.06 : 0, 0]}>
-          <LitMaterial color={palette.cloud} />
-        </mesh>
-      ))}
-    </group>
   );
 }
 

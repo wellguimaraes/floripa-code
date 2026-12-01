@@ -320,7 +320,8 @@ function island(size: (typeof ISLAND_SIZES)[number], sizeIndex: number): WorldDe
       { when: { status: "working" }, go: "mine", do: "mine" },
       // Out of quota: flat out on the sand until the limit resets.
       { when: { status: "limited" }, go: "dunes", do: "dead" },
-      { when: { status: "failed" }, go: "dunes", do: "stranded", effect: "cloud" },
+      // A failed run rests on the beach like a finished one, marked over its head.
+      { when: { status: "failed" }, go: "beach", do: "stranded", effect: "error" },
       // Waiting is a finished turn whose session stays open: done, as far as the world goes.
       // Resting winds down as the last reply ages, in the steps its tag's colour takes:
       // celebrating, then sitting, then lying down, and after a day, off fishing.

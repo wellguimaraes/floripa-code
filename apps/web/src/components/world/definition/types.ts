@@ -141,7 +141,8 @@ export interface CharacterFactMatch {
 }
 
 export type Balloon = "approval" | "question";
-export type Effect = "cloud";
+/** Shown over the character's head, e.g. a mark for a failed run. */
+export type Effect = "error";
 
 export interface WorldIntent {
   readonly go: string;

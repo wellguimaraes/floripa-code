@@ -44,7 +44,7 @@ always means work:
   after its last reply, sits for the rest of the hour, then lies down. After a
   day it goes fishing, from the pier or the far shore. Agents that finished most
   recently rest furthest right.
-- **Sitting on the sand behind the beach, under a grey cloud**: the run failed.
+- **On the beach with a red `×` over its head**: the run failed.
 - **Flat out on the sand with × eyes**: the agent hit its usage limit.
 
 Each agent has its own colour, shared with its subagents. To change it, click

@@ -28,6 +28,7 @@ export const palette = {
   selection: "#ffffff",
   approval: "#f59e0b",
   question: "#38bdf8",
+  error: "#ef4444",
   balloonText: "#0f172a",
   /** The chat bubble's last exchange: yours in light blue, the agent's in light grey. */
   bubbleSent: "#d4e8f5",
@@ -39,7 +40,6 @@ export const palette = {
   balloonRim: "#ffffff",
   balloonString: "#334155",
   eye: "#111827",
-  cloud: "#6b7280",
   towel: "#f87171",
   towelStripe: "#fef2f2",
   palmTrunk: "#a8692f",
