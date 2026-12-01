@@ -13,15 +13,7 @@ import type {
 import { createModelSelection } from "@t3tools/shared/model";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
-import {
-  type ComponentProps,
-  type ReactNode,
-  useEffect,
-  useEffectEvent,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useVcsPullAction } from "../../lib/sourceControlActions";
@@ -42,13 +34,13 @@ import {
   runtimeModeOptions,
 } from "../chat/ChatComposer";
 import { CompactComposerControlsMenu } from "../chat/CompactComposerControlsMenu";
-import { ComposerControlSeparator } from "../chat/ComposerControl";
 import {
   ComposerControlBlocks,
   useRestingComposerControlsLayout,
 } from "../chat/ComposerControlBlocks";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
-import { shouldRenderTraitsControls, TraitsMenuContent, TraitsPicker } from "../chat/TraitsPicker";
+import type { TraitsSelectionInput } from "../chat/TraitsPicker";
+import { ComposerEffortColumn, describeComposerEffort } from "../chat/ComposerModelEffort";
 import { Button } from "../ui/button";
 import { cn } from "../../lib/utils";
 import { Select, SelectItem, SelectPopup, SelectValue } from "../ui/select";
@@ -284,6 +276,29 @@ export function NewAgentBubble(props: {
       modelSelection: createModelSelection(instanceId, model, options),
     }));
   };
+  // The model's effort and other options, picked in the model picker's effort column as in the chat.
+  const traits: TraitsSelectionInput | null =
+    setup === null || providerEntry === undefined
+      ? null
+      : {
+          provider: providerEntry.driverKind,
+          instanceId: setup.modelSelection.instanceId,
+          models: providerEntry.models,
+          model: setup.modelSelection.model,
+          prompt: text,
+          onPromptChange: setText,
+          modelOptions: setup.modelSelection.options ?? [],
+          planModeEnabled: settings.planModeEnabled,
+          onModelOptionsChange: (options) =>
+            setPicked((current) => ({
+              ...current,
+              modelSelection: createModelSelection(
+                setup.modelSelection.instanceId,
+                setup.modelSelection.model,
+                options,
+              ),
+            })),
+        };
   const attachments = useBubbleAttachments(project.environmentId);
   const [state, setState] = useState<
     { readonly phase: "idle" | "starting" } | { readonly phase: "error"; message: string }
@@ -495,28 +510,10 @@ export function NewAgentBubble(props: {
                   onOpenChange={setModelPickerOpen}
                   disabled={state.phase === "starting"}
                   onInstanceModelChange={pickModel}
+                  triggerSuffix={describeComposerEffort(traits, "sm").suffix}
+                  effortColumn={<ComposerEffortColumn traits={traits} />}
                 />
               }
-              traits={{
-                provider: providerEntry.driverKind,
-                instanceId: setup.modelSelection.instanceId,
-                models: providerEntry.models,
-                model: setup.modelSelection.model,
-                prompt: text,
-                onPromptChange: setText,
-                modelOptions: setup.modelSelection.options ?? [],
-                planModeEnabled: settings.planModeEnabled,
-                onModelOptionsChange: (options) =>
-                  setPicked((current) => ({
-                    ...current,
-                    modelSelection: createModelSelection(
-                      setup.modelSelection.instanceId,
-                      setup.modelSelection.model,
-                      options,
-                    ),
-                  })),
-              }}
-              disabled={state.phase === "starting"}
               showInteractionModeToggle={planModeAvailable}
               interactionMode={planModeAvailable ? setup.interactionMode : "default"}
               runtimeMode={runtimeMode}
@@ -539,13 +536,11 @@ export function NewAgentBubble(props: {
 }
 
 /**
- * The model, traits and mode pickers, fitted to the bubble as the chat's own footer fits
- * them: trailing labels go first, then trailing pickers move into an overflow menu.
+ * The model (with its effort) and mode pickers, fitted to the bubble as the chat's own footer
+ * fits them: trailing labels go first, then the mode pickers move into an overflow menu.
  */
 function NewAgentControls(props: {
   readonly modelPicker: ReactNode;
-  readonly traits: ComponentProps<typeof TraitsMenuContent>;
-  readonly disabled: boolean;
   readonly showInteractionModeToggle: boolean;
   readonly interactionMode: ProviderInteractionMode;
   readonly runtimeMode: RuntimeMode;
@@ -553,27 +548,8 @@ function NewAgentControls(props: {
   readonly onToggleInteractionMode: () => void;
   readonly onRuntimeModeChange: (mode: RuntimeMode) => void;
 }) {
-  const { traits, disabled } = props;
   const layout = useRestingComposerControlsLayout(null, true);
   const blocks = [
-    ...(shouldRenderTraitsControls({ ...traits, modelOptions: traits.modelOptions })
-      ? [
-          {
-            id: "traits",
-            content: (
-              <>
-                <ComposerControlSeparator size="sm" />
-                <TraitsPicker
-                  {...traits}
-                  size="sm"
-                  disabled={disabled}
-                  hidden={layout.hiddenBlockCount > 1}
-                />
-              </>
-            ),
-          },
-        ]
-      : []),
     {
       id: "mode",
       content: (
@@ -606,9 +582,6 @@ function NewAgentControls(props: {
             hidden={hiddenBlockIds.length === 0}
             showInteractionModeToggle={
               props.showInteractionModeToggle && hiddenBlockIds.includes("mode")
-            }
-            traitsMenuContent={
-              hiddenBlockIds.includes("traits") ? <TraitsMenuContent {...traits} /> : undefined
             }
             onToggleInteractionMode={props.onToggleInteractionMode}
             onRuntimeModeChange={props.onRuntimeModeChange}

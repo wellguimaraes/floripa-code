@@ -44,6 +44,7 @@ import {
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "../chat/composerPromptHistory";
 import { BackgroundWorkCard } from "../chat/BackgroundWorkCard";
 import { ComposerBanner } from "../chat/ComposerBanner";
+import { ComposerEffortColumn, describeComposerEffort } from "../chat/ComposerModelEffort";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import {
   MESSAGE_IMAGE_GRID_MAX,
@@ -58,6 +59,7 @@ import {
   useMessageWithImagePreviews,
 } from "../chat/MessagesTimeline";
 import { ComposerPendingUserInputPanel } from "../chat/ComposerPendingUserInputPanel";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import {
   type EditQueuedRunRequest,
   QueuedRunsControl,
@@ -73,6 +75,7 @@ import type { CharacterFacts } from "./engine/facts";
 import { AppIcon } from "./AppIcon";
 import { CharacterHueButton } from "./CharacterHueButton";
 import { useBubbleAttachments } from "./useBubbleAttachments";
+import { useBubbleModel } from "./useBubbleModel";
 import { useBubbleQuestion } from "./useBubbleQuestion";
 import { ARCHIVE_SHORTCUT, confirmArchive, useArchiveShortcut } from "./useArchiveShortcut";
 import { LatestTurn } from "./LatestTurn";
@@ -257,6 +260,16 @@ export function WorldBubble(props: {
   const text = useComposerDraftStore((store) => store.getComposerDraft(draftTarget)?.prompt ?? "");
   const setText = (next: string) => useComposerDraftStore.getState().setPrompt(draftTarget, next);
   const attachments = useBubbleAttachments(facts.ref.environmentId, draftTarget);
+  // The thread's model and effort, shared with the full chat's picker.
+  const model = useBubbleModel({
+    threadRef: threadDraftTarget,
+    thread,
+    projection,
+    project,
+    prompt: text,
+    onPromptChange: setText,
+    onBlocked: (message) => setState({ phase: "error", message }),
+  });
   const [state, setState] = useState<
     | { readonly phase: "idle" | "sending" | "stopping" | "archiving" }
     | { readonly phase: "error"; message: string }
@@ -384,6 +397,8 @@ export function WorldBubble(props: {
           attachments: [...outgoing.attachments],
           ...(outgoing.context !== undefined ? { context: outgoing.context } : {}),
         },
+        // As the chat sends it: the model and effort picked for this thread.
+        ...(model !== null ? { modelSelection: model.modelSelection } : {}),
         runtimeMode: thread.runtimeMode,
         interactionMode: thread.interactionMode,
         // Never interrupts a running turn: the message waits for it to end.
@@ -461,6 +476,264 @@ export function WorldBubble(props: {
   // The draft is the chat's own, so the full chat opens with it as it stands.
   const expand = onExpand;
 
+  const header = (
+    <>
+      {/* Drags the bubble (BubbleResizeFrame); its buttons and link still click. */}
+      <div
+        data-bubble-drag-handle=""
+        className="-mx-2.5 flex cursor-grab touch-none items-center gap-2 border-b border-border px-2.5 pb-2 active:cursor-grabbing"
+      >
+        {/* The project's icon and the character, as the world chat's header shows them. */}
+        {props.onMainland || project !== null ? (
+          // A white tile keeps any icon legible on any background.
+          <span className="flex shrink-0 rounded-md bg-white">
+            {props.onMainland || project === null ? (
+              <AppIcon className="size-9 rounded-md" />
+            ) : (
+              <ProjectFavicon project={project} className="size-9" />
+            )}
+          </span>
+        ) : null}
+        <CharacterHueButton
+          hue={hue}
+          hat={hat}
+          kid={facts.kid}
+          onHueChange={onHueChange}
+          side="bottom"
+          className="w-7 self-stretch"
+        />
+        <div className="min-w-0 flex-1">
+          <p className={cn("truncate text-sm font-medium", regeneratingTitle && "opacity-55")}>
+            {facts.title || "Untitled thread"}
+          </p>
+          {worktree !== null ? (
+            <p className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
+              <span className="truncate">{worktree}</span>
+              {pr !== null && prStatus !== null ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <a
+                        href={pr.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={cn(
+                          "flex shrink-0 items-center gap-1 tabular-nums hover:underline",
+                          prStatus.colorClass,
+                        )}
+                      >
+                        <prStatus.Icon className="size-3.5" />#{pr.number}
+                      </a>
+                    }
+                  />
+                  <TooltipPopup>
+                    <PrStatusTooltipContent status={prStatus} />
+                  </TooltipPopup>
+                </Tooltip>
+              ) : null}
+            </p>
+          ) : null}
+        </div>
+        {readEnvironmentSupportsTitleRegeneration(facts.ref.environmentId) ? (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={regeneratingTitle ? "Regenerating title" : "Regenerate title"}
+            title={regeneratingTitle ? "Regenerating title…" : "Regenerate title"}
+            disabled={regeneratingTitle}
+            onClick={() => void regenerateTitle()}
+          >
+            <RefreshCwIcon className={cn(regeneratingTitle && "animate-spin")} />
+          </Button>
+        ) : null}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Archive this thread"
+                aria-keyshortcuts="Alt+A"
+                disabled={state.phase === "archiving"}
+                onClick={(event) => void archive(event.currentTarget)}
+              />
+            }
+          >
+            <ArchiveIcon className="text-warning" />
+          </TooltipTrigger>
+          <TooltipPopup side="top">
+            <span className="flex items-center gap-2">
+              Archive this thread <Kbd>{ARCHIVE_SHORTCUT}</Kbd>
+            </span>
+          </TooltipPopup>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Open full chat"
+                aria-keyshortcuts="Control+Enter Meta+Enter"
+                onClick={expand}
+              />
+            }
+          >
+            <Maximize2Icon />
+          </TooltipTrigger>
+          <TooltipPopup side="top">
+            <span className="flex items-center gap-2">
+              Open full chat <Kbd>{EXPAND_SHORTCUT}</Kbd>
+            </span>
+          </TooltipPopup>
+        </Tooltip>
+        <Button variant="ghost" size="icon-xs" aria-label="Close" onClick={onClose}>
+          <XIcon />
+        </Button>
+      </div>
+      {/* The last exchange as the chat shows it: yours in a bubble on the right, then everything
+          the agent did after it, with a few earlier exchanges above that load further as you
+          scroll up. As tall as the bubble is resized to: the turn scrolls under your message,
+          which stays pinned on top. Ruled off below, edge to edge, like the header; gone while
+          empty. */}
+      <div
+        ref={exchange}
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          // A pin heads its exchange's box: it sticks once that box starts above the top,
+          // and what scrolls under it fades. All reads before any writes, for one layout.
+          const top = element.getBoundingClientRect().top;
+          const pins = [...element.querySelectorAll<HTMLElement>("[data-exchange-pin]")];
+          const stuck = pins.map(
+            (pin) => (pin.parentElement?.getBoundingClientRect().top ?? top) < top,
+          );
+          pins.forEach((pin, index) => pin.toggleAttribute("data-stuck", stuck[index]));
+          // Only you scrolling away stops the follow. Layout moving the box, as when an earlier
+          // exchange drops off the top on send, leaves it be, and the next resize rejoins the end.
+          if (element.scrollHeight - element.scrollTop - element.clientHeight < 4) {
+            followingEnd.current = true;
+          } else if (performance.now() - scrolledByYouAt.current < SCROLLED_BY_YOU_MS) {
+            followingEnd.current = false;
+          }
+          setAwayFromEnd(!followingEnd.current);
+        }}
+        onWheel={markScrolledByYou}
+        onTouchMove={markScrolledByYou}
+        onPointerDown={markScrolledByYou}
+        onKeyDown={markScrolledByYou}
+        // No scroll anchoring: it pins whatever row is in view as the oldest exchange drops off
+        // the top on send, which reads as scrolling up and stops following the end.
+        className="-mx-2.5 mt-1 flex h-(--bubble-body-height) flex-col overflow-y-auto [overflow-anchor:none] border-b border-border px-2.5 text-bubble has-[>[data-exchange]:empty]:hidden"
+      >
+        {/* Sat at the bottom, as the chat reads, while the conversation is shorter than the box. */}
+        <div
+          ref={exchangeContent}
+          data-exchange
+          className="mt-auto flex min-w-0 shrink-0 flex-col gap-2 pb-2.5"
+        >
+          <LatestTurn
+            threadRef={facts.ref}
+            sentMessageId={lastSent?.id ?? null}
+            awaitingUser={facts.status === "approval" || facts.status === "input"}
+            cwd={cwd}
+            workspaceRoot={project?.workspaceRoot}
+            resolvedTheme={resolvedTheme}
+            skills={skills}
+            providers={providers ?? EMPTY_PROVIDERS}
+            onOpenFullChat={expand}
+            scrollRef={exchange}
+            pinned={
+              lastSentForPin !== null ? (
+                <ExchangePin
+                  message={lastSentForPin}
+                  chips={chips}
+                  threadRef={facts.ref}
+                  timestampFormat={timestampFormat}
+                />
+              ) : null
+            }
+            renderPin={(message) => (
+              <ExchangePin
+                message={message}
+                chips={chips}
+                threadRef={facts.ref}
+                timestampFormat={timestampFormat}
+              />
+            )}
+          />
+          {/* What the agent waits on you for ends the conversation, as in the chat: the
+              approval first, then the question. */}
+          {approval !== null ? (
+            <BubbleApproval
+              key={approval.requestId}
+              threadRef={facts.ref}
+              approval={approval}
+              pendingCount={pending?.approvals.length ?? 1}
+              onError={showError}
+            />
+          ) : null}
+          {question.request !== null ? (
+            <ComposerBanner.Root placement="floating">
+              <ComposerPendingUserInputPanel
+                pendingUserInputs={[question.request]}
+                disabled={!question.answerable}
+                respondingRequestIds={question.responding ? [question.request.requestId] : []}
+                answers={question.answers}
+                questionIndex={question.questionIndex}
+                onToggleOption={question.toggleOption}
+                onAdvance={question.advance}
+                onDismiss={question.dismiss}
+              />
+            </ComposerBanner.Root>
+          ) : null}
+          {/* Work that outlives the turn ends the conversation, as the chat's timeline does. */}
+          {backgroundWork !== null ? (
+            <BackgroundWorkCard
+              presentation={backgroundWork}
+              canStop={isStoppable(facts)}
+              stopping={state.phase === "stopping"}
+              onStop={() => void stop()}
+            />
+          ) : null}
+        </div>
+        {/* Pinned to the rule below while the turn scrolls: what is queued behind the agent,
+              sitting on the rule, and the way back to the end above. */}
+        <div ref={exchangeFooter} className="sticky bottom-0 z-20 shrink-0">
+          {awayFromEnd ? (
+            <div className="pointer-events-none absolute inset-x-0 bottom-full mb-2.5 flex justify-center">
+              <Button
+                aria-label="Scroll to end"
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  const element = exchange.current;
+                  if (element === null) return;
+                  followingEnd.current = true;
+                  element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+                }}
+                className="pointer-events-auto"
+                size="xs"
+                variant="inverted"
+              >
+                <ChevronDownIcon className="size-3.5" />
+                Scroll to end
+              </Button>
+            </div>
+          ) : null}
+          {/* Messages waiting behind the agent's current run, on the rule above the text box. */}
+          <QueuedRunsControl
+            ref={queuedRuns}
+            environmentId={facts.ref.environmentId}
+            threadId={facts.ref.threadId}
+            placement="docked"
+            editingRunId={editing?.runId ?? null}
+            onEditQueuedRun={beginEdit}
+            onCancelEdit={cancelEdit}
+          />
+        </div>
+      </div>
+    </>
+  );
+
   return (
     <BubbleComposer
       ref={composer}
@@ -530,263 +803,19 @@ export function WorldBubble(props: {
       }
       submitReady={asking && question.progress?.canAdvance === true}
       listenOnOpen={listen}
-      header={
-        <>
-          {/* Drags the bubble (BubbleResizeFrame); its buttons and link still click. */}
-          <div
-            data-bubble-drag-handle=""
-            className="-mx-2.5 flex cursor-grab touch-none items-center gap-2 border-b border-border px-2.5 pb-2 active:cursor-grabbing"
-          >
-            {/* The project's icon and the character, as the world chat's header shows them. */}
-            {props.onMainland || project !== null ? (
-              // A white tile keeps any icon legible on any background.
-              <span className="flex shrink-0 rounded-md bg-white">
-                {props.onMainland || project === null ? (
-                  <AppIcon className="size-9 rounded-md" />
-                ) : (
-                  <ProjectFavicon project={project} className="size-9" />
-                )}
-              </span>
-            ) : null}
-            <CharacterHueButton
-              hue={hue}
-              hat={hat}
-              kid={facts.kid}
-              onHueChange={onHueChange}
-              side="bottom"
-              className="w-7 self-stretch"
-            />
-            <div className="min-w-0 flex-1">
-              <p className={cn("truncate text-sm font-medium", regeneratingTitle && "opacity-55")}>
-                {facts.title || "Untitled thread"}
-              </p>
-              {worktree !== null ? (
-                <p className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
-                  <span className="truncate">{worktree}</span>
-                  {pr !== null && prStatus !== null ? (
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <a
-                            href={pr.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={cn(
-                              "flex shrink-0 items-center gap-1 tabular-nums hover:underline",
-                              prStatus.colorClass,
-                            )}
-                          >
-                            <prStatus.Icon className="size-3.5" />#{pr.number}
-                          </a>
-                        }
-                      />
-                      <TooltipPopup>
-                        <PrStatusTooltipContent status={prStatus} />
-                      </TooltipPopup>
-                    </Tooltip>
-                  ) : null}
-                </p>
-              ) : null}
-            </div>
-            {readEnvironmentSupportsTitleRegeneration(facts.ref.environmentId) ? (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={regeneratingTitle ? "Regenerating title" : "Regenerate title"}
-                title={regeneratingTitle ? "Regenerating title…" : "Regenerate title"}
-                disabled={regeneratingTitle}
-                onClick={() => void regenerateTitle()}
-              >
-                <RefreshCwIcon className={cn(regeneratingTitle && "animate-spin")} />
-              </Button>
-            ) : null}
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label="Archive this thread"
-                    aria-keyshortcuts="Alt+A"
-                    disabled={state.phase === "archiving"}
-                    onClick={(event) => void archive(event.currentTarget)}
-                  />
-                }
-              >
-                <ArchiveIcon className="text-warning" />
-              </TooltipTrigger>
-              <TooltipPopup side="top">
-                <span className="flex items-center gap-2">
-                  Archive this thread <Kbd>{ARCHIVE_SHORTCUT}</Kbd>
-                </span>
-              </TooltipPopup>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label="Open full chat"
-                    aria-keyshortcuts="Control+Enter Meta+Enter"
-                    onClick={expand}
-                  />
-                }
-              >
-                <Maximize2Icon />
-              </TooltipTrigger>
-              <TooltipPopup side="top">
-                <span className="flex items-center gap-2">
-                  Open full chat <Kbd>{EXPAND_SHORTCUT}</Kbd>
-                </span>
-              </TooltipPopup>
-            </Tooltip>
-            <Button variant="ghost" size="icon-xs" aria-label="Close" onClick={onClose}>
-              <XIcon />
-            </Button>
-          </div>
-          {/* The last exchange as the chat shows it: yours in a bubble on the right, then everything
-              the agent did after it, with a few earlier exchanges above that load further as you
-              scroll up. As tall as the bubble is resized to: the turn scrolls under your message,
-              which stays pinned on top. Ruled off below, edge to edge, like the header; gone while
-              empty. */}
-          <div
-            ref={exchange}
-            onScroll={(event) => {
-              const element = event.currentTarget;
-              // A pin heads its exchange's box: it sticks once that box starts above the top,
-              // and what scrolls under it fades. All reads before any writes, for one layout.
-              const top = element.getBoundingClientRect().top;
-              const pins = [...element.querySelectorAll<HTMLElement>("[data-exchange-pin]")];
-              const stuck = pins.map(
-                (pin) => (pin.parentElement?.getBoundingClientRect().top ?? top) < top,
-              );
-              pins.forEach((pin, index) => pin.toggleAttribute("data-stuck", stuck[index]));
-              // Only you scrolling away stops the follow. Layout moving the box, as when an earlier
-              // exchange drops off the top on send, leaves it be, and the next resize rejoins the end.
-              if (element.scrollHeight - element.scrollTop - element.clientHeight < 4) {
-                followingEnd.current = true;
-              } else if (performance.now() - scrolledByYouAt.current < SCROLLED_BY_YOU_MS) {
-                followingEnd.current = false;
-              }
-              setAwayFromEnd(!followingEnd.current);
-            }}
-            onWheel={markScrolledByYou}
-            onTouchMove={markScrolledByYou}
-            onPointerDown={markScrolledByYou}
-            onKeyDown={markScrolledByYou}
-            // No scroll anchoring: it pins whatever row is in view as the oldest exchange drops off
-            // the top on send, which reads as scrolling up and stops following the end.
-            className="-mx-2.5 mt-1 flex h-(--bubble-body-height) flex-col overflow-y-auto [overflow-anchor:none] border-b border-border px-2.5 text-bubble has-[>[data-exchange]:empty]:hidden"
-          >
-            {/* Sat at the bottom, as the chat reads, while the conversation is shorter than the box. */}
-            <div
-              ref={exchangeContent}
-              data-exchange
-              className="mt-auto flex min-w-0 shrink-0 flex-col gap-2 pb-2.5"
-            >
-              <LatestTurn
-                threadRef={facts.ref}
-                sentMessageId={lastSent?.id ?? null}
-                awaitingUser={facts.status === "approval" || facts.status === "input"}
-                cwd={cwd}
-                workspaceRoot={project?.workspaceRoot}
-                resolvedTheme={resolvedTheme}
-                skills={skills}
-                providers={providers ?? EMPTY_PROVIDERS}
-                onOpenFullChat={expand}
-                scrollRef={exchange}
-                pinned={
-                  lastSentForPin !== null ? (
-                    <ExchangePin
-                      message={lastSentForPin}
-                      chips={chips}
-                      threadRef={facts.ref}
-                      timestampFormat={timestampFormat}
-                    />
-                  ) : null
-                }
-                renderPin={(message) => (
-                  <ExchangePin
-                    message={message}
-                    chips={chips}
-                    threadRef={facts.ref}
-                    timestampFormat={timestampFormat}
-                  />
-                )}
-              />
-              {/* What the agent waits on you for ends the conversation, as in the chat: the
-                  approval first, then the question. */}
-              {approval !== null ? (
-                <BubbleApproval
-                  key={approval.requestId}
-                  threadRef={facts.ref}
-                  approval={approval}
-                  pendingCount={pending?.approvals.length ?? 1}
-                  onError={showError}
-                />
-              ) : null}
-              {question.request !== null ? (
-                <ComposerBanner.Root placement="floating">
-                  <ComposerPendingUserInputPanel
-                    pendingUserInputs={[question.request]}
-                    disabled={!question.answerable}
-                    respondingRequestIds={question.responding ? [question.request.requestId] : []}
-                    answers={question.answers}
-                    questionIndex={question.questionIndex}
-                    onToggleOption={question.toggleOption}
-                    onAdvance={question.advance}
-                    onDismiss={question.dismiss}
-                  />
-                </ComposerBanner.Root>
-              ) : null}
-              {/* Work that outlives the turn ends the conversation, as the chat's timeline does. */}
-              {backgroundWork !== null ? (
-                <BackgroundWorkCard
-                  presentation={backgroundWork}
-                  canStop={isStoppable(facts)}
-                  stopping={state.phase === "stopping"}
-                  onStop={() => void stop()}
-                />
-              ) : null}
-            </div>
-            {/* Pinned to the rule below while the turn scrolls: what is queued behind the agent,
-                  sitting on the rule, and the way back to the end above. */}
-            <div ref={exchangeFooter} className="sticky bottom-0 z-20 shrink-0">
-              {awayFromEnd ? (
-                <div className="pointer-events-none absolute inset-x-0 bottom-full mb-2.5 flex justify-center">
-                  <Button
-                    aria-label="Scroll to end"
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => {
-                      const element = exchange.current;
-                      if (element === null) return;
-                      followingEnd.current = true;
-                      element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
-                    }}
-                    className="pointer-events-auto"
-                    size="xs"
-                    variant="inverted"
-                  >
-                    <ChevronDownIcon className="size-3.5" />
-                    Scroll to end
-                  </Button>
-                </div>
-              ) : null}
-              {/* Messages waiting behind the agent's current run, on the rule above the text box. */}
-              <QueuedRunsControl
-                ref={queuedRuns}
-                environmentId={facts.ref.environmentId}
-                threadId={facts.ref.threadId}
-                placement="docked"
-                editingRunId={editing?.runId ?? null}
-                onEditQueuedRun={beginEdit}
-                onCancelEdit={cancelEdit}
-              />
-            </div>
-          </div>
-        </>
+      toolbar={
+        model !== null ? (
+          <ProviderModelPicker
+            {...model.picker}
+            size="sm"
+            triggerClassName="min-w-13 shrink"
+            disabled={state.phase === "sending"}
+            triggerSuffix={describeComposerEffort(model.traits, "sm").suffix}
+            effortColumn={<ComposerEffortColumn traits={model.traits} />}
+          />
+        ) : undefined
       }
+      header={header}
     />
   );
 }
