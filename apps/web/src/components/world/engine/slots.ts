@@ -14,6 +14,8 @@ export interface Placement {
   readonly via?: Vec3;
   /** See `WorldSlot.fishing`. */
   readonly fishing?: boolean;
+  /** In a line (see `FixedArea.lineUp`): walks between two such spots leave no copy behind. */
+  readonly line?: boolean;
   /** Road node a character walks through to reach this spot. */
   readonly entry: string;
 }
@@ -57,14 +59,20 @@ export function placeCharacters(input: {
   readonly ghosts?: ReadonlyMap<string, Vec3>;
 }): Map<string, PlacedCharacter> {
   const { definition, previous } = input;
-  // A character leaving its area right now has no copy yet, as copies show up a render later,
-  // but it will leave one on its old spot: count it already, so a line does not close up first.
-  const standing = input.characters.flatMap(({ facts, intent }) => {
+  // Where each walker's copy stands. A character leaving its area right now has no copy yet,
+  // as copies show up a render later, but it will leave one on its old spot unless it only
+  // moves along the line: count it already, so nobody is sent onto that spot meanwhile.
+  const copies = new Map<string, Vec3>();
+  for (const { facts, intent } of input.characters) {
     const at = input.ghosts?.get(facts.key);
-    if (at !== undefined) return [at];
     const before = previous.get(facts.key);
-    return before !== undefined && before.area !== intent.go ? [before.position] : [];
-  });
+    const target = definition.areas[intent.go];
+    const alongLine = before?.line === true && target?.kind === "fixed" && target.lineUp === true;
+    if (at !== undefined) copies.set(facts.key, at);
+    else if (before !== undefined && before.area !== intent.go && !alongLine) {
+      copies.set(facts.key, before.position);
+    }
+  }
   const placed = new Map<string, PlacedCharacter>();
   const occupied = new Map<string, Set<number>>();
   const taken = (area: string) => {
@@ -94,22 +102,24 @@ export function placeCharacters(input: {
     for (const [areaId, members] of groupBy(characters, (c) => c.intent.go)) {
       const area = definition.areas[areaId] as FixedArea;
       const slots = taken(areaId);
+      const haunted = hauntedSlots([...area.slots, ...(area.spillover ?? [])], copies);
       // A line closes ranks only once the copies left on its spots have faded, so
       // nobody walks onto a spot that still looks taken.
-      const held = area.lineUp && standing.some((at) => ghostSlot(area, at) !== null);
-      const chosen = held
-        ? holdLine(members, areaId, area, slots, previous, standing)
-        : area.lineUp
-          ? lineUp(members, area, slots, familyOf)
-          : settle({
-              members,
-              areaId,
-              area,
-              slots,
-              previous,
-              requested: input.requested,
-              familyOf,
-            });
+      const chosen =
+        area.lineUp && haunted.size > 0
+          ? holdLine(members, areaId, area, slots, previous, haunted)
+          : area.lineUp
+            ? lineUp(members, area, slots, familyOf)
+            : settle({
+                members,
+                areaId,
+                area,
+                slots,
+                previous,
+                requested: input.requested,
+                familyOf,
+                haunted,
+              });
       for (const [character, slotIndex] of chosen) {
         placed.set(character.facts.key, {
           intent: character.intent,
@@ -131,28 +141,38 @@ export function placeCharacters(input: {
         const area = definition.areas[areaId];
         if (area?.kind !== "anchored") continue;
         const slots = taken(`${areaId}\u0000${parentKey}`);
-        const ordered = stickyFirst(members, areaId, area.offsets.length, previous);
         // Offsets are in the parent's frame: +z is the way the parent faces.
         const sin = Math.sin(parent.facing);
         const cos = Math.cos(parent.facing);
-        for (const { character, keep } of ordered) {
-          const slotIndex = keep !== null && !slots.has(keep) ? keep : firstFree(slots);
-          slots.add(slotIndex);
+        const at = (slotIndex: number): Vec3 => {
           const offset = area.offsets[slotIndex % area.offsets.length]!;
           const row = Math.floor(slotIndex / area.offsets.length);
           const x = offset.position[0];
           const z = offset.position[2] - row * OVERFLOW_SPACING;
+          return [
+            parent.position[0] + x * cos + z * sin,
+            parent.position[1] + offset.position[1],
+            parent.position[2] - x * sin + z * cos,
+          ];
+        };
+        const haunted = hauntedSlots(
+          area.offsets.map((_, slotIndex) => ({ position: at(slotIndex) })),
+          copies,
+        );
+        const ordered = stickyFirst(members, areaId, area.offsets.length, previous, haunted);
+        const free = new Set(slots);
+        blockHaunted(free, haunted, ordered);
+        for (const { character, keep } of ordered) {
+          const slotIndex = keep !== null && !slots.has(keep) ? keep : firstFree(free);
+          slots.add(slotIndex);
+          free.add(slotIndex);
           placed.set(character.facts.key, {
             intent: character.intent,
             placement: {
               area: areaId,
               slotIndex,
-              position: [
-                parent.position[0] + x * cos + z * sin,
-                parent.position[1] + offset.position[1],
-                parent.position[2] - x * sin + z * cos,
-              ],
-              facing: parent.facing + offset.facing,
+              position: at(slotIndex),
+              facing: parent.facing + area.offsets[slotIndex % area.offsets.length]!.facing,
               entry: parent.entry,
             },
           });
@@ -175,7 +195,13 @@ function fixedPlacement(
   const spillover = area.spillover ?? [];
   const slot = area.slots[slotIndex] ?? spillover[slotIndex - area.slots.length];
   if (slot !== undefined) {
-    return { area: areaId, slotIndex, ...slot, entry: area.entry };
+    return {
+      area: areaId,
+      slotIndex,
+      ...slot,
+      entry: area.entry,
+      ...(area.lineUp === true ? { line: true } : {}),
+    };
   }
   // Full area: queue up in rows beside the entry instead of stacking.
   const entry = definition.roads.nodes[area.entry]!;
@@ -232,19 +258,43 @@ function lineUp(
   return chosen;
 }
 
-/** The front or spillover slot a copy standing at `at` is on, if any. */
-function ghostSlot(area: FixedArea, at: Vec3): number | null {
-  const spots = [...area.slots, ...(area.spillover ?? [])];
-  const index = spots.findIndex(
-    (spot) => Math.hypot(spot.position[0] - at[0], spot.position[2] - at[2]) < GHOST_REACH,
-  );
-  return index === -1 ? null : index;
+/** The spots a walker's copy stands on, each with the copy's character. */
+function hauntedSlots(
+  spots: ReadonlyArray<{ readonly position: Vec3 }>,
+  copies: ReadonlyMap<string, Vec3>,
+): Map<number, string> {
+  const haunted = new Map<number, string>();
+  for (const [key, at] of copies) {
+    const index = spots.findIndex(
+      (spot) => Math.hypot(spot.position[0] - at[0], spot.position[2] - at[2]) < GHOST_REACH,
+    );
+    if (index !== -1) haunted.set(index, key);
+  }
+  return haunted;
+}
+
+/**
+ * Takes every spot a copy stands on, so nobody is sent onto it until the copy fades,
+ * except one its own character is going back to.
+ */
+function blockHaunted(
+  slots: Set<number>,
+  haunted: ReadonlyMap<number, string>,
+  ordered: ReadonlyArray<{ readonly character: PlacementInput; readonly keep: number | null }>,
+): void {
+  for (const [slotIndex, key] of haunted) {
+    const back = ordered.some(
+      ({ character, keep }) => character.facts.key === key && keep === slotIndex,
+    );
+    if (!back) slots.add(slotIndex);
+  }
 }
 
 /**
  * Holds a line as it stands: everyone already in it keeps their slot, and newcomers,
  * oldest reply first, join its end: the free front slots past everyone and every copy
- * in it, then any gap left in it, rightmost first, else the first free one behind.
+ * in it, then any gap left in it, rightmost first, else the first free one behind. A
+ * newcomer whose own copy stands in the line goes back to that spot.
  */
 function holdLine(
   members: ReadonlyArray<PlacementInput>,
@@ -252,31 +302,36 @@ function holdLine(
   area: FixedArea,
   slots: Set<number>,
   previous: ReadonlyMap<string, Placement>,
-  standing: ReadonlyArray<Vec3>,
+  haunted: ReadonlyMap<number, string>,
 ): Map<PlacementInput, number> {
   const chosen = new Map<PlacementInput, number>();
+  const ordered = stickyFirst(members, areaId, Infinity, previous, haunted);
   const newcomers: PlacementInput[] = [];
-  for (const character of members) {
-    const before = previous.get(character.facts.key);
-    if (before?.area === areaId && !slots.has(before.slotIndex)) {
-      slots.add(before.slotIndex);
-      chosen.set(character, before.slotIndex);
+  for (const { character, keep } of ordered) {
+    if (keep !== null && !slots.has(keep)) {
+      slots.add(keep);
+      chosen.set(character, keep);
     } else {
       newcomers.push(character);
     }
   }
-  const haunted = new Set(standing.map((at) => ghostSlot(area, at)));
+  blockHaunted(slots, haunted, ordered);
   const indices = area.slots.map((_, index) => index);
-  const end = indices.findLastIndex((index) => slots.has(index) || haunted.has(index)) + 1;
-  const isFree = (index: number) => !slots.has(index) && !haunted.has(index);
-  const free = [...indices.slice(end), ...indices.slice(0, end).filter(isFree).toReversed()];
+  const end = indices.findLastIndex((index) => slots.has(index)) + 1;
+  const free = [
+    ...indices.slice(end),
+    ...indices
+      .slice(0, end)
+      .filter((index) => !slots.has(index))
+      .toReversed(),
+  ];
   let back = area.slots.length;
   for (const character of newcomers.toSorted((a, b) =>
     a.facts.lastReplyAt.localeCompare(b.facts.lastReplyAt),
   )) {
     let slotIndex = free.shift();
     if (slotIndex === undefined) {
-      while (slots.has(back) || haunted.has(back)) back += 1;
+      while (slots.has(back)) back += 1;
       slotIndex = back;
     }
     slots.add(slotIndex);
@@ -291,7 +346,8 @@ function holdLine(
  * by their key. With `worktreeReach`,
  * agents sharing a worktree keep within reach of each other: one cut off from
  * the rest moves in beside them, and a neighbour outside any worktree moves
- * aside when no slot there is free.
+ * aside when no slot there is free. Nobody is sent onto a spot a walker's copy
+ * stands on, so one waiting for a bystander's spot takes it once its copy fades.
  */
 function settle(input: {
   readonly members: ReadonlyArray<PlacementInput>;
@@ -301,11 +357,12 @@ function settle(input: {
   readonly previous: ReadonlyMap<string, Placement>;
   readonly requested: ReadonlyMap<string, SlotRequest> | undefined;
   readonly familyOf: (character: PlacementInput) => string;
+  readonly haunted: ReadonlyMap<number, string>;
 }): Map<PlacementInput, number> {
   const { area, areaId, slots } = input;
   const count = area.slots.length;
   const spots = count + (area.spillover?.length ?? 0);
-  const ordered = stickyFirst(input.members, areaId, spots, input.previous);
+  const ordered = stickyFirst(input.members, areaId, spots, input.previous, input.haunted);
 
   // A worktree only binds agents while two or more of them share it here.
   const reach = area.worktreeReach;
@@ -353,6 +410,7 @@ function settle(input: {
     }
   }
   for (const [character, slotIndex] of kept) take(character, slotIndex);
+  blockHaunted(slots, input.haunted, ordered);
 
   for (const { character } of ordered) {
     if (chosen.has(character)) continue;
@@ -386,16 +444,28 @@ function settle(input: {
       take(character, free);
       continue;
     }
-    const bystander = [...occupants].find(
-      ([slotIndex, other]) => crewOf(other) === null && beside(slotIndex),
+    // A spot beside the crew frees up once the copy there fades.
+    const freeing = [...input.haunted.keys()].some(
+      (slotIndex) => slotIndex < count && beside(slotIndex),
     );
-    if (bystander === undefined) {
-      take(character, freeSlot(slots, count, key));
-      continue;
+    const bystander = freeing
+      ? undefined
+      : [...occupants].find(([slotIndex, other]) => crewOf(other) === null && beside(slotIndex));
+    if (bystander !== undefined) {
+      // The bystander moves aside; the spot it leaves holds its copy until that fades, and
+      // only then does this agent take it.
+      const [slotIndex, other] = bystander;
+      occupants.delete(slotIndex);
+      take(other, freeSlot(slots, count, other.facts.key));
     }
-    const [slotIndex, other] = bystander;
-    take(character, slotIndex);
-    take(other, freeSlot(slots, count, other.facts.key));
+    // Until a spot beside the crew is free, it waits where it already is in the area.
+    const before = input.previous.get(key);
+    take(
+      character,
+      before?.area === areaId && !slots.has(before.slotIndex)
+        ? before.slotIndex
+        : freeSlot(slots, count, key),
+    );
   }
   return chosen;
 }
@@ -462,19 +532,25 @@ function biggestCluster(
   return biggest;
 }
 
+/**
+ * Members with a slot to keep first: the one they had in the area, else the one their own
+ * copy stands on (see `hauntedSlots`), so a character turning back goes back to its spot.
+ */
 function stickyFirst(
   members: ReadonlyArray<PlacementInput>,
   areaId: string,
   slotCount: number,
   previous: ReadonlyMap<string, Placement>,
+  haunted: ReadonlyMap<number, string>,
 ): Array<{ character: PlacementInput; keep: number | null }> {
+  const copySlots = new Map([...haunted].map(([slotIndex, key]) => [key, slotIndex]));
   return members
     .map((character) => {
       const before = previous.get(character.facts.key);
       const keep =
         before !== undefined && before.area === areaId && before.slotIndex < slotCount
           ? before.slotIndex
-          : null;
+          : (copySlots.get(character.facts.key) ?? null);
       return { character, keep };
     })
     .toSorted((a, b) => {

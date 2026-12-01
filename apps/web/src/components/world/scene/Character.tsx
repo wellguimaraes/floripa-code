@@ -191,6 +191,8 @@ export function Character(props: {
   const lastActivityPose = useRef(activity.pose);
   // Where the walk under way began, then each point it has passed; a re-route keeps them.
   const walked = useRef<Vec3[]>([]);
+  // Whether the walk under way leaves a copy and shows its path: not along a line of resters.
+  const traced = useRef(false);
   const lastSurface = useRef(surface);
   // Where the frame loop puts the root, also put before anyone follows it: the trackers placing
   // tags and bubbles run ahead of this loop, and would read a new root at the island's origin.
@@ -255,7 +257,16 @@ export function Character(props: {
       ? []
       : [previous.via, placement.via].filter((stop): stop is Vec3 => stop !== undefined);
     let from: Vec3 = [...current.position];
-    if (current.route.length === 0) walked.current = [from];
+    // Shuffling along a line of resters is a step or two aside: no copy, no path. A walk
+    // that leaves the line partway is traced from there.
+    const alongLine = previous.line === true && placement.line === true;
+    if (current.route.length === 0) {
+      walked.current = [from];
+      traced.current = !alongLine;
+    } else if (!alongLine && !traced.current) {
+      walked.current = [from];
+      traced.current = true;
+    }
     const ghostAt: Ghost = {
       position: from,
       heading: previous.facing,
@@ -269,12 +280,12 @@ export function Character(props: {
       current.route.push(...planRoute({ from, to, obstacles }));
       from = to;
     }
-    const walks = current.route.length > 0;
+    const shows = current.route.length > 0 && traced.current;
     setGhost((shown) =>
-      walks ? (shown !== null && shown.leaving !== true ? shown : ghostAt) : null,
+      shows ? (shown !== null && shown.leaving !== true ? shown : ghostAt) : null,
     );
-    const path = walks ? [...walked.current, ghostAt.position, ...current.route] : [];
-    setTrail(walks ? path : null);
+    const path = shows ? [...walked.current, ghostAt.position, ...current.route] : [];
+    setTrail(shows ? path : null);
     startWalk(root.current, path, ground);
     invalidate();
   }, [placement, startAt, surface, obstacles, ground, invalidate]);

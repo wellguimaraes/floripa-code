@@ -260,7 +260,14 @@ describe("resolveWorld", () => {
           slots: [0, 1, 2].map((x) => ({ position: [x, 0, 10] as const, facing: 0 })),
           spillover: [{ position: [0, 0, 11], facing: 0 }],
         },
+        pier: {
+          kind: "fixed",
+          entry: "c",
+          lineUp: true,
+          slots: [{ position: [-2, 0, 10], facing: 0 }],
+        },
       },
+      rules: [{ when: { status: "waiting" }, go: "pier", do: "sleep" }, ...testWorld.rules],
     };
     const rester = (second: number) =>
       character({ status: "ready", lastReplyAt: `2026-01-01T00:01:0${second}.000Z` });
@@ -339,6 +346,18 @@ describe("resolveWorld", () => {
     expect(slotsHeld([away, second!, third!], new Map()).slice(1)).toEqual([
       [second!.key, 0],
       [third!.key, 1],
+    ]);
+    // Moving on along the line, to the pier, leaves no copy: the beach closes up at once.
+    const fishing = { ...first!, status: "waiting" as const };
+    const moved = resolveWorld({
+      facts: [fishing, second!, third!],
+      definition: world,
+      previous: lined,
+    });
+    expect(moved.map((c) => [c.placement.area, c.placement.slotIndex, c.placement.line])).toEqual([
+      ["pier", 0, true],
+      ["beach", 0, true],
+      ["beach", 1, true],
     ]);
   });
 
@@ -479,11 +498,71 @@ describe("resolveWorld", () => {
         [bystander!.key, desk(1)],
         [other!.key, desk(3)],
       ]);
-      const slots = slotsOf([mate!, bystander!, other!, newcomer!], previous);
-      expect(slots.get(newcomer!.key)).toBe(1);
+      const all = [mate!, bystander!, other!, newcomer!];
+      const placed = resolveWorld({ facts: all, definition: world, previous });
+      const slots = new Map(placed.map((c) => [c.facts.key, c.placement.slotIndex]));
       expect(slots.get(bystander!.key)).toBe(2);
       expect(slots.get(other!.key)).toBe(3);
+      // The bystander's copy stands on the spot it left: the newcomer waits elsewhere.
+      expect(slots.get(newcomer!.key)).not.toBe(1);
+      const after = new Map(placed.map((c) => [c.facts.key, c.placement]));
+      const copy = new Map([[bystander!.key, desk(1).position]]);
+      expect(
+        resolveWorld({ facts: all, definition: world, previous: after, ghosts: copy }).find(
+          (c) => c.facts.key === newcomer!.key,
+        )!.placement.slotIndex,
+      ).toBe(slots.get(newcomer!.key));
+      // Once the copy fades, the newcomer moves in beside its crew.
+      expect(slotsOf(all, after).get(newcomer!.key)).toBe(1);
     });
+  });
+
+  it("sends nobody onto a spot a walker's copy stands on, but lets it walk back there", () => {
+    const [sitterA, sitterB, leaver, newcomer] = [
+      character(),
+      character(),
+      character({ status: "ready", unread: true }),
+      character(),
+    ];
+    const desk = (slotIndex: number): Placement => ({
+      area: "desks",
+      slotIndex,
+      position: [slotIndex, 0, 0],
+      facing: 0,
+      entry: "a",
+    });
+    const previous = new Map<string, Placement>([
+      [sitterA.key, desk(0)],
+      [sitterB.key, desk(1)],
+      [leaver.key, { area: "beach", slotIndex: 0, position: [10, 0, 10], facing: 0, entry: "c" }],
+    ]);
+    const copies = new Map<string, Vec3>([[leaver.key, [2, 0, 0]]]);
+    const slotOf = (facts: CharacterFacts[], key: string) =>
+      resolveWorld({ facts, definition: testWorld, previous, ghosts: copies }).find(
+        (c) => c.facts.key === key,
+      )!.placement.slotIndex;
+    // The only free desk holds the leaver's copy: the newcomer queues instead.
+    expect(slotOf([sitterA, sitterB, leaver, newcomer], newcomer.key)).toBe(3);
+    // Turning back to work, the leaver goes back to the desk its copy stands on.
+    const back = { ...leaver, status: "working" as const, unread: false };
+    expect(slotOf([sitterA, sitterB, back, newcomer], back.key)).toBe(2);
+  });
+
+  it("keeps a kid off the spot by its parent where another kid's copy stands", () => {
+    const parent = character();
+    const [gone, kid] = [
+      character({ kid: true, parentKey: parent.key, status: "ready", unread: true }),
+      character({ kid: true, parentKey: parent.key }),
+    ];
+    const parentSpot = resolve([parent]).get(parent.key)!.placement;
+    const spot: Vec3 = [parentSpot.position[0], 0, parentSpot.position[2] + 1];
+    const previous = new Map([[parent.key, parentSpot]]);
+    const kidSlot = (facts: CharacterFacts[], ghosts: Map<string, Vec3>) =>
+      resolveWorld({ facts, definition: testWorld, previous, ghosts }).find(
+        (c) => c.facts.key === kid.key,
+      )!.placement.slotIndex;
+    expect(kidSlot([parent, gone, kid], new Map([[gone.key, spot]]))).toBe(1);
+    expect(kidSlot([parent, gone, kid], new Map())).toBe(0);
   });
 
   it("anchors a kid beside its parent's spot", () => {

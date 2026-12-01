@@ -113,14 +113,14 @@ const furnish = (slot: WorldSlot, index: number): WorldSlot =>
     : { ...slot, prop: "towel" };
 
 // The pier curves along the shore past the left end of the beach, from just up
-// the sand out over the shallows. Its seats carry the beach's row of towels and
-// loungers on round the shore, as far apart, and their occupants fish off it.
+// the sand out over the shallows. Its seats carry the beach's row on round the
+// shore, as far apart, and their occupants sit on the planks and fish off it.
 const PIER_SEATS = 4;
 /** How far up the sand the pier starts, from the shore. */
 const PIER_LANDING = 1;
 /** How far the pier's deck reaches out from the sand onto the water. */
 const PIER_WIDTH = 2.4;
-/** Out from the pier's inner edge, so a towel's length lies on the deck. */
+/** Out from the pier's inner edge: across the middle of the deck. */
 const PIER_SEAT_OUT = 1.5;
 /** Deck left past the end seats, round the shore. */
 const PIER_END = 0.8;
@@ -166,18 +166,12 @@ function island(size: (typeof ISLAND_SIZES)[number], sizeIndex: number): WorldDe
   // Either side of the pier's middle, along its inner edge.
   const pierReach =
     pierRadius * ((seatAngles.at(-1)! - seatAngles[0]!) / 2 + PIER_END / seatRadius);
-  const pierSeats: WorldSlot[] = seatAngles
-    .map((angle, index) =>
-      furnish(
-        {
-          position: [seatRadius * Math.cos(angle), PIER_DECK, seatRadius * Math.sin(angle)],
-          facing: Math.PI / 2 - angle,
-          fishing: true,
-        },
-        size.restSpots + index,
-      ),
-    )
-    .toReversed();
+  // Nearest the beach first, so the line carries straight on from the beach's end.
+  const pierSeats: WorldSlot[] = seatAngles.map((angle) => ({
+    position: [seatRadius * Math.cos(angle), PIER_DECK, seatRadius * Math.sin(angle)],
+    facing: Math.PI / 2 - angle,
+    fishing: true,
+  }));
 
   return {
     terrain: [
@@ -252,8 +246,8 @@ function island(size: (typeof ISLAND_SIZES)[number], sizeIndex: number): WorldDe
         // also means higher on screen, so the front row hides no one.
         spillover: arc({ radius: 6.5 * scale, degrees: spread(60, 0, 8) }),
       },
-      // Agents idle for over a day go fishing: on the pier first, lined up like
-      // the beach, oldest furthest left, then the far shore, sitting on the sand
+      // Agents idle for over a day go fishing: on the pier first, lined up out from
+      // the beach's end with no gaps, then the far shore, sitting on the sand
       // between the trees and palms.
       pier: {
         kind: "fixed",
