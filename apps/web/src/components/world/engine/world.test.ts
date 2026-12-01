@@ -286,7 +286,7 @@ describe("resolveWorld", () => {
     ]);
 
     // The first leaves, but its copy still stands on its towel: nobody moves up yet, and a
-    // newcomer takes the rightmost free towel the copy is not on.
+    // newcomer joins the end of the line, past the copy.
     const previous = new Map(
       resolveWorld({ facts: [first!, second!, third!], definition: world, previous: new Map() })
         .filter((c) => c.facts.key !== first!.key)
@@ -308,6 +308,33 @@ describe("resolveWorld", () => {
       [third!.key, 2],
       [fourth!.key, 3],
     ]);
+    // The moment the first walks off, before its copy shows up, the line already holds.
+    const lined = new Map(
+      resolveWorld({
+        facts: [first!, second!, third!],
+        definition: world,
+        previous: new Map(),
+      }).map((c) => [c.facts.key, c.placement]),
+    );
+    expect(
+      resolveWorld({ facts: [away, second!, third!], definition: world, previous: lined })
+        .slice(1)
+        .map((c) => [c.facts.key, c.placement.slotIndex]),
+    ).toEqual([
+      [second!.key, 1],
+      [third!.key, 2],
+    ]);
+    // With the line otherwise empty, a newcomer stands next to the copy, not at the far end.
+    expect(
+      resolveWorld({
+        facts: [away, fourth!],
+        definition: world,
+        previous: new Map(),
+        ghosts: ghost,
+      })
+        .slice(1)
+        .map((c) => [c.facts.key, c.placement.slotIndex]),
+    ).toEqual([[fourth!.key, 1]]);
     // Once the copy is gone, the line closes up.
     expect(slotsHeld([away, second!, third!], new Map()).slice(1)).toEqual([
       [second!.key, 0],

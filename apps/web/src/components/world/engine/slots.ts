@@ -57,9 +57,13 @@ export function placeCharacters(input: {
   readonly ghosts?: ReadonlyMap<string, Vec3>;
 }): Map<string, PlacedCharacter> {
   const { definition, previous } = input;
-  const standing = input.characters.flatMap(({ facts }) => {
+  // A character leaving its area right now has no copy yet, as copies show up a render later,
+  // but it will leave one on its old spot: count it already, so a line does not close up first.
+  const standing = input.characters.flatMap(({ facts, intent }) => {
     const at = input.ghosts?.get(facts.key);
-    return at === undefined ? [] : [at];
+    if (at !== undefined) return [at];
+    const before = previous.get(facts.key);
+    return before !== undefined && before.area !== intent.go ? [before.position] : [];
   });
   const placed = new Map<string, PlacedCharacter>();
   const occupied = new Map<string, Set<number>>();
@@ -239,8 +243,8 @@ function ghostSlot(area: FixedArea, at: Vec3): number | null {
 
 /**
  * Holds a line as it stands: everyone already in it keeps their slot, and newcomers,
- * latest reply first, take the rightmost free front slot no copy stands on, else the
- * first free one behind.
+ * oldest reply first, join its end: the free front slots past everyone and every copy
+ * in it, then any gap left in it, rightmost first, else the first free one behind.
  */
 function holdLine(
   members: ReadonlyArray<PlacementInput>,
@@ -262,14 +266,15 @@ function holdLine(
     }
   }
   const haunted = new Set(standing.map((at) => ghostSlot(area, at)));
-  const free = area.slots.flatMap((_, index) =>
-    slots.has(index) || haunted.has(index) ? [] : [index],
-  );
+  const indices = area.slots.map((_, index) => index);
+  const end = indices.findLastIndex((index) => slots.has(index) || haunted.has(index)) + 1;
+  const isFree = (index: number) => !slots.has(index) && !haunted.has(index);
+  const free = [...indices.slice(end), ...indices.slice(0, end).filter(isFree).toReversed()];
   let back = area.slots.length;
   for (const character of newcomers.toSorted((a, b) =>
-    b.facts.lastReplyAt.localeCompare(a.facts.lastReplyAt),
+    a.facts.lastReplyAt.localeCompare(b.facts.lastReplyAt),
   )) {
-    let slotIndex = free.pop();
+    let slotIndex = free.shift();
     if (slotIndex === undefined) {
       while (slots.has(back) || haunted.has(back)) back += 1;
       slotIndex = back;
