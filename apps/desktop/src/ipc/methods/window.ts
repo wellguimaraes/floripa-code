@@ -35,6 +35,7 @@ import * as ElectronMenu from "../../electron/ElectronMenu.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import { hasKeyboardFocus } from "../../electron/KeyboardFocus.ts";
 import * as Electron from "electron";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermission.ts";
@@ -370,14 +371,13 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
     ) {
       return;
     }
-    const focused = Electron.webContents.getFocusedWebContents();
-    if (
-      focused &&
-      !focused.isDestroyed() &&
-      Electron.BrowserWindow.fromWebContents(focused) === window.value
-    ) {
-      focused.paste();
-    }
+    const main = window.value.webContents;
+    if (!main.isFocused()) return;
+    // A focused browser tab takes the paste; otherwise it goes to the app's own page.
+    const guest = Electron.webContents
+      .getAllWebContents()
+      .find((contents) => contents.hostWebContents === main && hasKeyboardFocus(contents));
+    (guest ?? main).paste();
   }),
 });
 

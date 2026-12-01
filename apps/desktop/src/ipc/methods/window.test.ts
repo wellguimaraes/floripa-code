@@ -10,13 +10,11 @@ import { vi } from "vite-plus/test";
 
 import type * as Electron from "electron";
 
-const { focusedWebContents, ownerWindow } = vi.hoisted(() => ({
-  focusedWebContents: vi.fn(),
-  ownerWindow: vi.fn(),
+const { allWebContents } = vi.hoisted(() => ({
+  allWebContents: vi.fn((): ReadonlyArray<unknown> => []),
 }));
 vi.mock("electron", () => ({
-  webContents: { getFocusedWebContents: focusedWebContents },
-  BrowserWindow: { fromWebContents: ownerWindow },
+  webContents: { getAllWebContents: allWebContents },
 }));
 
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
@@ -214,47 +212,52 @@ describe("getWindowFullscreenState", () => {
 });
 
 describe("pasteAsText", () => {
-  it.effect(
-    "pastes into the focused guest only after the main renderer acknowledges the menu action",
-    () => {
-      const paste = vi.fn();
-      const mainPaste = vi.fn();
-      const window = {
-        webContents: { id: 42, paste: mainPaste },
-        isDestroyed: () => false,
-      } as unknown as Electron.BrowserWindow;
-      focusedWebContents.mockReturnValue({ paste, isDestroyed: () => false });
-      ownerWindow.mockReturnValue(window);
+  it.effect("pastes into the browser tab that has focus, otherwise into the app", () => {
+    let mainFocused = true;
+    const mainPaste = vi.fn();
+    const main = { id: 42, paste: mainPaste, isFocused: () => mainFocused };
+    const window = {
+      webContents: main,
+      isDestroyed: () => false,
+    } as unknown as Electron.BrowserWindow;
+    // While the window is focused every guest reports isFocused(); only the
+    // focused one keeps a focused frame.
+    const guest = (focused: boolean) => ({
+      hostWebContents: main,
+      paste: vi.fn(),
+      isDestroyed: () => false,
+      isFocused: () => mainFocused,
+      focusedFrame: focused ? {} : null,
+    });
+    const background = guest(false);
+    const active = guest(true);
+    allWebContents.mockReturnValue([main, background, active]);
 
-      return Effect.gen(function* () {
-        yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
-        assert.equal(paste.mock.calls.length, 1);
-        assert.equal(mainPaste.mock.calls.length, 0);
+    return Effect.gen(function* () {
+      yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
+      assert.equal(active.paste.mock.calls.length, 1);
+      assert.equal(background.paste.mock.calls.length, 0);
+      assert.equal(mainPaste.mock.calls.length, 0);
 
-        yield* pasteAsText.handler(undefined, { sender: { id: 99 } });
-        assert.equal(paste.mock.calls.length, 1);
-        ownerWindow.mockReturnValue({}); // A focused PiP/other BrowserWindow.
-        yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
-        assert.equal(paste.mock.calls.length, 1);
-        ownerWindow.mockReturnValue(null); // Detached contents.
-        yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
-        assert.equal(paste.mock.calls.length, 1);
-        ownerWindow.mockReturnValue(window);
-        focusedWebContents.mockReturnValue({ paste, isDestroyed: () => true });
-        yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
-        assert.equal(paste.mock.calls.length, 1);
-        focusedWebContents.mockReturnValue(null);
-        yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
-        assert.equal(paste.mock.calls.length, 1);
-      }).pipe(
-        Effect.provide(
-          Layer.mock(ElectronWindow.ElectronWindow)({
-            main: Effect.succeedSome(window),
-          }),
-        ),
-      );
-    },
-  );
+      // Focus back in the app: the newest tab must not take the paste.
+      active.focusedFrame = null;
+      yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
+      assert.equal(mainPaste.mock.calls.length, 1);
+      assert.equal(active.paste.mock.calls.length, 1);
+
+      yield* pasteAsText.handler(undefined, { sender: { id: 99 } });
+      mainFocused = false; // Another window, such as picture-in-picture, has focus.
+      yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
+      assert.equal(mainPaste.mock.calls.length, 1);
+      assert.equal(active.paste.mock.calls.length + background.paste.mock.calls.length, 1);
+    }).pipe(
+      Effect.provide(
+        Layer.mock(ElectronWindow.ElectronWindow)({
+          main: Effect.succeedSome(window),
+        }),
+      ),
+    );
+  });
 });
 
 describe("pickProjectFavicon", () => {

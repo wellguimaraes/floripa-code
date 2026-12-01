@@ -209,7 +209,6 @@ const {
   clipboardItemConstructor,
   createFromPath,
   fromId,
-  getFocusedWebContents,
   mkdir,
   previewSession,
   showItemInFolder,
@@ -224,7 +223,6 @@ const {
     toPNG: () => Buffer.from("png"),
   })),
   fromId: vi.fn<(_id?: number) => Electron.WebContents | null>((_id?: number) => null),
-  getFocusedWebContents: vi.fn(() => null),
   mkdir: vi.fn((_path: string) => undefined),
   previewSession: { on: vi.fn() },
   showItemInFolder: vi.fn(),
@@ -254,7 +252,6 @@ vi.mock("electron", () => ({
   },
   webContents: {
     fromId,
-    getFocusedWebContents,
   },
 }));
 
@@ -454,6 +451,17 @@ const makeSourcePng = (width = 1, height = 1): Buffer => {
   return buffer;
 };
 
+// Mirrors Electron: while the window is focused every guest reports
+// isFocused(), and only the one the user is typing in has a focused frame.
+const setKeyboardFocus = (
+  contents: unknown,
+  focus: "focused" | "otherTabFocused" | "windowBlurred",
+) =>
+  Object.assign(contents as object, {
+    isFocused: () => focus !== "windowBlurred",
+    focusedFrame: focus === "focused" ? {} : null,
+  });
+
 const makeFaviconWebContents = (options?: {
   readonly fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   readonly id?: number;
@@ -485,6 +493,8 @@ const makeFaviconWebContents = (options?: {
   const webContents = {
     id: options?.id ?? 42,
     isDestroyed: () => destroyed,
+    isFocused: () => false,
+    focusedFrame: null as object | null,
     getType: () => "webview",
     getURL: () => currentUrl,
     getTitle: () => "Preview",
@@ -588,8 +598,6 @@ describe("PreviewManager", () => {
   beforeEach(() => {
     browserWindowConstructor.mockReset();
     fromId.mockClear();
-    getFocusedWebContents.mockReset();
-    getFocusedWebContents.mockReturnValue(null);
     mkdir.mockClear();
     previewSession.on.mockClear();
     writeFile.mockClear();
@@ -642,7 +650,7 @@ describe("PreviewManager", () => {
         const hostWebContents = { sendInputEvent, isDestroyed: () => false };
         Object.assign(preview.webContents, { hostWebContents });
         fromId.mockReturnValue(preview.webContents);
-        getFocusedWebContents.mockReturnValue(preview.webContents as never);
+        setKeyboardFocus(preview.webContents, "focused");
         yield* manager.setMainWindow({
           isDestroyed: () => false,
           once: vi.fn(),
@@ -707,7 +715,7 @@ describe("PreviewManager", () => {
             hostWebContents: { isDestroyed: () => false, send },
           });
           fromId.mockReturnValue(preview.webContents);
-          getFocusedWebContents.mockReturnValue(preview.webContents as never);
+          setKeyboardFocus(preview.webContents, "focused");
           yield* manager.createTab("tab_reopen");
           yield* manager.registerWebview("tab_reopen", 42);
           const shortcut = parseKeybindingShortcut(chord)!;
@@ -736,12 +744,12 @@ describe("PreviewManager", () => {
             expect(preventDefault).toHaveBeenCalledTimes("isAutoRepeat" in overrides ? 1 : 0);
             expect(send).toHaveBeenCalledOnce();
           }
-          getFocusedWebContents.mockReturnValue(null);
+          setKeyboardFocus(preview.webContents, "otherTabFocused");
           preventDefault.mockClear();
           beforeInput({ preventDefault } as never, input as never);
           expect(preventDefault).not.toHaveBeenCalled();
           expect(send).toHaveBeenCalledOnce();
-          getFocusedWebContents.mockReturnValue(preview.webContents as never);
+          setKeyboardFocus(preview.webContents, "focused");
           yield* manager.setForwardedShortcuts([]);
           beforeInput({ preventDefault } as never, input as never);
           expect(preventDefault).not.toHaveBeenCalled();
@@ -769,7 +777,7 @@ describe("PreviewManager", () => {
               hostWebContents: { isDestroyed: () => false, send },
             });
             fromId.mockReturnValue(preview.webContents);
-            getFocusedWebContents.mockReturnValue(preview.webContents as never);
+            setKeyboardFocus(preview.webContents, "focused");
             yield* manager.createTab("tab_alt_graph");
             yield* manager.registerWebview("tab_alt_graph", 42);
             yield* manager.setForwardedShortcuts([
@@ -811,7 +819,7 @@ describe("PreviewManager", () => {
 
         for (const browser of [preview, popup]) {
           const contents = browser.webContents as Electron.WebContents;
-          getFocusedWebContents.mockReturnValue(browser.webContents as never);
+          setKeyboardFocus(browser.webContents, "focused");
           const beforeInput = browser.listeners.get("before-input-event")!;
           const preventDefault = vi.fn();
           const input = {
@@ -834,10 +842,16 @@ describe("PreviewManager", () => {
           beforeInput({ preventDefault } as never, { ...input, key: "w" } as never);
           expect(contents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(true);
 
-          // An injected paste in an unfocused guest cannot edit the active renderer.
-          getFocusedWebContents.mockReturnValue(null);
-          beforeInput({ preventDefault } as never, input as never);
-          expect(contents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(true);
+          // An injected paste in an unfocused guest cannot edit the active renderer,
+          // even though Electron reports every guest focused while the window is.
+          for (const focus of ["otherTabFocused", "windowBlurred"] as const) {
+            setKeyboardFocus(browser.webContents, "focused");
+            beforeInput({ preventDefault } as never, input as never);
+            expect(contents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(false);
+            setKeyboardFocus(browser.webContents, focus);
+            beforeInput({ preventDefault } as never, input as never);
+            expect(contents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(true);
+          }
           expect(preventDefault).not.toHaveBeenCalled();
         }
       }),
