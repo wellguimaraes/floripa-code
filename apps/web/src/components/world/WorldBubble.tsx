@@ -4,14 +4,22 @@ import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSki
 import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import {
+  isProviderNativeSubagentThread,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ScopedThreadRef,
   type ServerProvider,
   type TimestampFormat,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { ArchiveIcon, ChevronDownIcon, Maximize2Icon, RefreshCwIcon, XIcon } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  ArchiveIcon,
+  ArrowUpLeftIcon,
+  ChevronDownIcon,
+  Maximize2Icon,
+  RefreshCwIcon,
+  XIcon,
+} from "lucide-react";
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { isStandaloneArchiveAgentPrompt } from "../../composer-logic";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -135,10 +143,13 @@ export function WorldBubble(props: {
   readonly onHueChange: (hue: number) => void;
   /** The agent lives on the mainland, in a folder of its own rather than a worktree. */
   readonly onMainland?: boolean;
+  /** Opens the parent's bubble; only a subagent whose parent is in the world has one. */
+  readonly onOpenParent?: (() => void) | undefined;
 }) {
   const { facts, onClose, onExpand, onArchived, listen = false, hue, onHueChange } = props;
   const { archiveThread } = useThreadActions();
   const thread = useThreadShell(facts.ref);
+  const readOnly = thread !== null && isProviderNativeSubagentThread(thread.source);
   const project = useProject(
     thread === null ? null : { environmentId: thread.environmentId, projectId: thread.projectId },
   );
@@ -734,6 +745,19 @@ export function WorldBubble(props: {
     </>
   );
 
+  // A provider-native subagent takes no messages, as in the full chat: its parent gives it work.
+  if (readOnly) {
+    return (
+      <ReadOnlyBubble
+        header={header}
+        error={state.phase === "error" ? state.message : null}
+        onExpand={expand}
+        onClose={onClose}
+        onOpenParent={props.onOpenParent}
+      />
+    );
+  }
+
   return (
     <BubbleComposer
       ref={composer}
@@ -817,6 +841,63 @@ export function WorldBubble(props: {
       }
       header={header}
     />
+  );
+}
+
+/**
+ * The bubble of a provider-native subagent: its header and conversation, with the text box
+ * replaced by the line the full chat shows, since the provider runs that conversation.
+ */
+function ReadOnlyBubble(props: {
+  readonly header: ReactNode;
+  readonly error: string | null;
+  readonly onExpand: () => void;
+  readonly onClose: () => void;
+  readonly onOpenParent: (() => void) | undefined;
+}) {
+  const frame = useRef<HTMLDivElement>(null);
+  // Focused, so Escape and the open-full-chat keys reach it with no text box to hold focus.
+  useLayoutEffect(() => {
+    frame.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div
+      ref={frame}
+      tabIndex={-1}
+      data-world-bubble=""
+      className="flex w-(--bubble-width) flex-col gap-2 rounded-xl border border-border bg-popover p-2.5 text-popover-foreground shadow-lg outline-none"
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault();
+          props.onExpand();
+        } else if (event.key === "Escape" && !event.defaultPrevented) {
+          event.preventDefault();
+          // Handled here, so the world's own Escape (closing the chat panel) leaves it alone.
+          event.stopPropagation();
+          props.onClose();
+        }
+      }}
+    >
+      {props.header}
+      <div className="flex min-h-8 items-center gap-2">
+        <span className="min-w-0 flex-1 truncate pl-1.5 text-xs text-muted-foreground">
+          {props.error ?? (
+            <>
+              Runs on its own
+              <span className="mx-2">·</span>
+              <Kbd variant="outline">{EXPAND_SHORTCUT}</Kbd> to open full chat
+            </>
+          )}
+        </span>
+        {props.onOpenParent ? (
+          <Button size="sm" variant="ghost" onClick={props.onOpenParent}>
+            <ArrowUpLeftIcon />
+            Open parent
+          </Button>
+        ) : null}
+      </div>
+    </div>
   );
 }
 

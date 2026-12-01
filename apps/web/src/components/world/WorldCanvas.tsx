@@ -3,7 +3,7 @@ import { PlusIcon, SquareTerminalIcon } from "lucide-react";
 import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { isProviderNativeSubagentThread, type ScopedThreadRef } from "@t3tools/contracts";
 import {
   lazy,
   Suspense,
@@ -1268,7 +1268,10 @@ export default function WorldCanvas(props: {
       else if (clicked === "archive") void confirmAndArchiveAll(group);
       return;
     }
-    const regenerating = readThreadShell(character.facts.ref)?.titleRegeneration != null;
+    const shell = readThreadShell(character.facts.ref);
+    const regenerating = shell?.titleRegeneration != null;
+    // A provider-native subagent takes no messages, so there is nothing to say to it.
+    const takesMessages = shell === null || !isProviderNativeSubagentThread(shell.source);
     const neighbours =
       islands.find((island) => island.key === character.facts.projectKey)?.characters ?? [];
     // The other agents on its island, not subagents or ones already leaving.
@@ -1294,7 +1297,7 @@ export default function WorldCanvas(props: {
     const clicked = await showContextMenuFallback(
       [
         { id: "open", label: "Open chat", icon: "message-square" },
-        ...(VOICE_INPUT_ENABLED
+        ...(VOICE_INPUT_ENABLED && takesMessages
           ? [
               {
                 id: "voice",
@@ -2043,6 +2046,11 @@ export default function WorldCanvas(props: {
                     onMainland={bubbleIsland !== undefined && mainland.has(bubbleIsland.key)}
                     onClose={() => setBubbleKey(null)}
                     onExpand={() => openChat(bubble)}
+                    onOpenParent={
+                      bubble.facts.parentKey === null
+                        ? undefined
+                        : () => setBubbleKey(bubble.facts.parentKey)
+                    }
                     onArchived={() => {
                       setBubbleKey(null);
                       abduct([bubble]);
