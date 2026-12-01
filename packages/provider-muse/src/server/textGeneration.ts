@@ -28,6 +28,7 @@ import {
 import {
   sanitizeCommitSubject,
   sanitizePrTitle,
+  sanitizeThreadSummary,
   sanitizeThreadTitle,
   toJsonSchemaObject,
 } from "@t3tools/provider-core/server/textGenerationUtils";
@@ -362,7 +363,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       ...buildThreadSummaryPrompt(input),
       modelSelection: input.modelSelection,
     });
-    return { summary: generated.summary.trim() };
+    return { summary: sanitizeThreadSummary(generated.points) };
   });
   return {
     generateCommitMessage,

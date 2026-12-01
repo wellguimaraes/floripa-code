@@ -25,6 +25,7 @@ import {
 import {
   sanitizeCommitSubject,
   sanitizePrTitle,
+  sanitizeThreadSummary,
   sanitizeThreadTitle,
 } from "./textGenerationUtils.ts";
 
@@ -173,7 +174,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
       modelSelection: input.modelSelection,
       ...buildThreadSummaryPrompt(input),
     });
-    return { summary: generated.summary.trim() };
+    return { summary: sanitizeThreadSummary(generated.points) };
   });
 
   return {

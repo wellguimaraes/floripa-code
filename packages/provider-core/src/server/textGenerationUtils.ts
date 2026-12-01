@@ -57,6 +57,23 @@ export function sanitizePrTitle(raw: string): string {
 const MAX_THREAD_TITLE_CHARS = 120;
 
 /** Normalise a raw thread title to a single line. Clients truncate for display. */
+/**
+ * Joins a recap's points into one line each, at most three, so clients can
+ * list them. Strips bullets or numbering the model added anyway.
+ */
+export function sanitizeThreadSummary(points: ReadonlyArray<string>): string {
+  return points
+    .map((point) =>
+      point
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/^(?:[-*•]|\d+[.)])\s*/, ""),
+    )
+    .filter((point) => point.length > 0)
+    .slice(0, 3)
+    .join("\n");
+}
+
 export function sanitizeThreadTitle(raw: string): string {
   // Unwrap a JSON-formatted title before truncation can cut off the closing brace.
   const decoded = decodeJsonThreadTitle(raw);

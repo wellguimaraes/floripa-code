@@ -414,14 +414,15 @@ export interface ThreadSummaryPromptInput {
   latestReply: string;
 }
 
-const THREAD_SUMMARY_PROMPT = `A user left this Floripa Code thread idle and will come back to it later. Write a recap that lets them pick it up at a glance.
-Return JSON with key summary.
+const THREAD_SUMMARY_PROMPT = `A user left this Floripa Code thread idle and will come back to it later. Write a recap they can read in five seconds.
+Return JSON with key points: an array of 2 or 3 strings, in this order.
+1. What the thread is for, as the goal the user asked for.
+2. Where it stands now: done, blocked, failed, or waiting on the user, and the one result that matters most.
+3. Only when something is still open: the next step, or the question the agent is waiting on.
 
-The summary is 2-4 short sentences of plain text, no markdown, no lists, no headings:
-- What the user asked for.
-- What the agent did and the current state: done, blocked, failed, or waiting on the user.
-- What is still open or the next step, if anything. Name a pending question the agent asked the user.
-Be concrete: name files, features, errors, and PRs when they matter. Do not invent progress the conversation does not show. Do not address the user or mention this recap.`;
+Each point is one short plain sentence of at most 15 words. No markdown, no bullets, no lists inside a point.
+Leave out commit hashes, IDs, long paths, command lines, and lists of everything done. Name a file, feature, or error only when the user needs it to decide what to do next.
+Do not invent progress the conversation does not show. Do not address the user or mention this recap.`;
 
 export function buildThreadSummaryPrompt(input: ThreadSummaryPromptInput) {
   const prompt = `${THREAD_SUMMARY_PROMPT}
@@ -433,7 +434,7 @@ ${input.conversation}
 
 The agent's latest reply:
 ${limitTitleMessage(input.latestReply, 4_000) || "(none)"}`;
-  const outputSchema = Schema.Struct({ summary: Schema.String });
+  const outputSchema = Schema.Struct({ points: Schema.Array(Schema.String) });
 
   return { prompt, outputSchema };
 }

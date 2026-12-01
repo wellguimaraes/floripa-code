@@ -8,6 +8,7 @@ import {
 } from "./textGenerationPrompts.ts";
 import {
   normalizeCliError,
+  sanitizeThreadSummary,
   sanitizeThreadTitle,
   toJsonSchemaObject,
 } from "./textGenerationUtils.ts";
@@ -303,6 +304,20 @@ describe("sanitizeThreadTitle", () => {
     const title = sanitizeThreadTitle(words);
     expect(title.length).toBeLessThanOrEqual(120);
     expect(title.endsWith("...")).toBe(true);
+  });
+});
+
+describe("sanitizeThreadSummary", () => {
+  it("keeps up to three points, one per line, without the bullets models add", () => {
+    expect(
+      sanitizeThreadSummary([
+        "- Add an image  preview\ncontext menu.",
+        "2) Done and deployed.",
+        "  ",
+        "• Save a Copy is untested.",
+        "A fourth point.",
+      ]),
+    ).toBe("Add an image preview context menu.\nDone and deployed.\nSave a Copy is untested.");
   });
 });
 
