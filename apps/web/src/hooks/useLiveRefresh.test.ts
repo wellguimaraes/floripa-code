@@ -65,6 +65,37 @@ describe("live refresh cadence", () => {
     }
   });
 
+  it("reads on the first arrival when the view has no read of its own, but not while hidden", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const document = Object.assign(new EventTarget(), { visibilityState: "hidden" });
+    const window = new EventTarget();
+    vi.stubGlobal("document", document);
+    vi.stubGlobal("window", window);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const refresh = vi.fn();
+    let renderer: ReactTestRenderer | undefined;
+    function Probe() {
+      useLiveRefresh(refresh, { key: "first-arrival", readOnFirstArrival: true });
+      return null;
+    }
+    try {
+      act(() => {
+        renderer = create(createElement(Probe));
+      });
+      expect(refresh).not.toHaveBeenCalled();
+      document.visibilityState = "visible";
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(refresh).toHaveBeenCalledTimes(1);
+      act(() => window.dispatchEvent(new Event("focus")));
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => renderer?.unmount());
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("waits five minutes between automatic host reads", () => {
     expect(LIVE_REFRESH_INTERVAL_MS).toBe(5 * 60_000);
   });

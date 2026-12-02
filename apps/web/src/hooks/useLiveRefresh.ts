@@ -123,9 +123,19 @@ export function useLiveRefresh(
     readonly enabled?: boolean;
     readonly key?: string;
     readonly intervalMs?: number;
+    /**
+     * Read on the view's first arrival too. For a view with no read of its own on mount, such as
+     * one showing what the server last stored, which is only as fresh as its last sync.
+     */
+    readonly readOnFirstArrival?: boolean;
   } = {},
 ): void {
-  const { enabled = true, key, intervalMs = LIVE_REFRESH_INTERVAL_MS } = options;
+  const {
+    enabled = true,
+    key,
+    intervalMs = LIVE_REFRESH_INTERVAL_MS,
+    readOnFirstArrival = false,
+  } = options;
   // Held in a ref so a caller can pass a fresh closure every render without re-arming the
   // listeners, which would otherwise refresh on every render that changed anything at all.
   const latest = useRef(refresh);
@@ -149,8 +159,10 @@ export function useLiveRefresh(
       if (now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS) return;
       const lastRefreshedAt = lastRefreshedAtByView.get(viewId);
       if (lastRefreshedAt === undefined) {
-        // Nothing read yet, so nothing to refresh: the mount's own read is what fills this in.
-        lastRefreshedAtByView.set(viewId, now);
+        // Usually nothing to refresh: the mount's own read is what fills this in. A view without
+        // one reads now, or, while hidden, stays unread so the way back reads.
+        if (!readOnFirstArrival) lastRefreshedAtByView.set(viewId, now);
+        else if (visible()) read(now);
         return;
       }
       if (shouldRefreshOnArrival({ visible: visible(), now, lastRefreshedAt })) read(now);
@@ -190,5 +202,5 @@ export function useLiveRefresh(
       document.removeEventListener("visibilitychange", onVisibilityChange);
       stopWatchingInteraction();
     };
-  }, [enabled, viewId, intervalMs]);
+  }, [enabled, viewId, intervalMs, readOnFirstArrival]);
 }

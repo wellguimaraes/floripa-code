@@ -18,12 +18,14 @@ import {
 import { useCallback, useMemo, useState } from "react";
 
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { findProjectForChangeRequest, useOpenPrLink } from "~/lib/openPullRequestLink";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
 import { useProjects, useServerConfigs, useThreadShell } from "~/state/entities";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
+import { pullRequestEnvironment } from "~/state/pullRequests";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
@@ -377,6 +379,39 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const supportsWatch = capabilities?.threadPullRequestWatch === true;
   const links = useMemo(() => visibleThreadPullRequests(thread?.pullRequests ?? []), [thread]);
   const lines = useMemo(() => pullRequestListLines(resolveThreadPullRequestChains(links)), [links]);
+  const projectIdFor = useCallback(
+    (link: ThreadPullRequestLink) =>
+      capabilities?.pullRequests === true
+        ? (findProjectForChangeRequest(environmentProjects, link)?.id ?? thread?.projectId ?? null)
+        : null,
+    [capabilities?.pullRequests, environmentProjects, thread?.projectId],
+  );
+  // The rows show the snapshots the server's sweep stores, which can trail the host by minutes
+  // and stop moving once the thread settles. While the list is showing, ask the server to read
+  // its open pull requests fresh; each read lands back here through the thread's links.
+  const invalidate = useAtomCommand(pullRequestEnvironment.invalidate, { reportFailure: false });
+  const refreshOpenLinks = useCallback(() => {
+    for (const link of links) {
+      const projectId = link.snapshot?.state === "open" ? projectIdFor(link) : null;
+      if (projectId === null) continue;
+      void invalidate({
+        environmentId: threadRef.environmentId,
+        input: {
+          reference: {
+            projectId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+          },
+        },
+      });
+    }
+  }, [invalidate, links, projectIdFor, threadRef.environmentId]);
+  useLiveRefresh(refreshOpenLinks, {
+    key: `thread-pull-requests:${threadRef.environmentId}:${threadRef.threadId}`,
+    intervalMs: 60_000,
+    readOnFirstArrival: true,
+  });
   const handleUnlink = useCallback(
     (link: ThreadPullRequestLink) => {
       void unlink({
@@ -445,13 +480,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
               line={line}
               threadRef={threadRef}
-              projectId={
-                capabilities?.pullRequests === true
-                  ? (findProjectForChangeRequest(environmentProjects, line.link)?.id ??
-                    thread?.projectId ??
-                    null)
-                  : null
-              }
+              projectId={projectIdFor(line.link)}
               speedMode={speedMode}
               onUnlink={handleUnlink}
               onSetWatching={supportsWatch ? handleSetWatching : null}
