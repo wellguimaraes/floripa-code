@@ -16,6 +16,7 @@ import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { standaloneModelContext } from "../../lib/modelContext";
 import { useVcsPullAction } from "../../lib/sourceControlActions";
 import { useEnvironmentQuery } from "../../state/query";
 import { vcsEnvironment } from "../../state/vcs";
@@ -323,6 +324,14 @@ export function NewAgentBubble(props: {
 
   const start = async () => {
     if (state.phase === "starting" || attachments.preparing || empty) return;
+    // A lone model chip picks the new agent's model instead of starting it.
+    const standaloneModel =
+      attachments.attachments.length === 0 ? standaloneModelContext(text) : null;
+    if (standaloneModel !== null) {
+      pickModel(standaloneModel.instanceId, standaloneModel.model);
+      setText("");
+      return;
+    }
     setState({ phase: "starting" });
     try {
       const outgoing = await attachments.prepareForSend(text.trim());

@@ -120,6 +120,13 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     threadId: "thread-1",
     title: "Fix login flow",
   },
+  model: {
+    ...base,
+    kind: "model",
+    label: "Claude Sonnet 4.5",
+    instanceId: "opencode_work",
+    model: "anthropic/claude-sonnet-4.5",
+  },
 };
 
 describe("ComposerContextRecord", () => {

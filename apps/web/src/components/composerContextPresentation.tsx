@@ -2,6 +2,7 @@ import ChatMarkdown from "./ChatMarkdown";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
+  ModelContextRecord,
   PreviewAnnotationPayload,
   ThreadContextRecord,
   ThreadMentionIntent,
@@ -33,6 +34,7 @@ import {
   terminalContextReference,
   uploadedAttachmentContextRecord,
 } from "~/lib/composerContextRecords";
+import { modelContextRecordFromId } from "~/lib/modelContext";
 import type { TerminalContextDraft } from "~/lib/terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
@@ -48,6 +50,7 @@ import {
   ContextChipShell,
   FileChip,
   ImageChipButton,
+  ModelChip,
   PULL_REQUEST_CHIP_KINDS,
   PullRequestChip,
   UnresolvedChip,
@@ -68,7 +71,8 @@ export type ComposerDraftContextRecord =
     }
   | { kind: "image"; record: ComposerImageAttachment; upload?: AttachmentUploadState | undefined }
   | { kind: "file"; record: ComposerFileAttachment; upload?: AttachmentUploadState | undefined }
-  | { kind: "thread"; record: ThreadContextRecord };
+  | { kind: "thread"; record: ThreadContextRecord }
+  | { kind: "model"; record: ModelContextRecord };
 
 /** What a chip can do beyond showing itself; the composer supplies the handlers. */
 export interface ComposerContextActions {
@@ -474,9 +478,30 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
           <UnresolvedContextChip label={context.label} />
         ),
     },
+    {
+      kind: "model",
+      canRender: (entry) => entry.kind === "model",
+      render: (entry, context) =>
+        entry.kind === "model" ? (
+          <ModelChip record={entry.record} />
+        ) : (
+          <UnresolvedContextChip label={context.label} />
+        ),
+    },
   ],
   fallback: (_kind, _entry, context) => <UnresolvedContextChip label={context.label} />,
 });
+
+/** No draft keeps a model chip's record: its id carries it. */
+function modelChipEntry(props: {
+  kind: string;
+  contextId: string;
+  label: string;
+}): ComposerDraftContextRecord | undefined {
+  if (props.kind !== "model") return undefined;
+  const record = modelContextRecordFromId(props.contextId, props.label);
+  return record === null ? undefined : { kind: "model", record };
+}
 
 /** Compact chip for one reference. Unknown kinds and missing records use the registry fallback. */
 export function ComposerContextReferenceChip(props: {
@@ -485,7 +510,9 @@ export function ComposerContextReferenceChip(props: {
   label: string;
 }): ReactElement {
   const records = use(ComposerContextRecordsContext);
-  return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
-    label: props.label,
-  });
+  return composerContextPresentationRegistry.render(
+    props.kind,
+    records.get(props.contextId) ?? modelChipEntry(props),
+    { label: props.label },
+  );
 }

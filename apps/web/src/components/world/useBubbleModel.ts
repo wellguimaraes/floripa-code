@@ -149,14 +149,15 @@ export function useBubbleModel(input: {
   });
 
   // The chat's own rules for a model change (ChatView's onProviderModelSelect).
-  const pick = (nextInstanceId: ProviderInstanceId, model: string) => {
+  /** Applies a pick; false when the thread cannot take it. */
+  const pick = (nextInstanceId: ProviderInstanceId, model: string): boolean => {
     const resolvedModel = resolveAppModelSelectionForInstance(
       nextInstanceId,
       settings,
       providers,
       model,
     );
-    if (!resolvedModel) return;
+    if (!resolvedModel) return false;
     const store = useComposerDraftStore.getState();
     // This model's own remembered options; without any, it starts from its default.
     const remembered = store.stickyOptionsByModelByProvider[nextInstanceId]?.[resolvedModel];
@@ -174,10 +175,11 @@ export function useBubbleModel(input: {
     });
     if (blocked) {
       input.onBlocked(blocked.title);
-      return;
+      return false;
     }
     store.setModelSelection(threadRef, next, { explicit: true, replaceOptions: true });
     store.setStickyModelSelection(next);
+    return true;
   };
 
   return {

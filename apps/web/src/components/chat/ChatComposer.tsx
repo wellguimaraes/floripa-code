@@ -268,6 +268,8 @@ import {
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
+import { searchModelMentions } from "./modelMentions";
+import { formatModelContextReference } from "../../lib/modelContext";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import {
@@ -2765,6 +2767,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             skill.description ??
             (skill.scope ? `${skill.scope} skill` : "Run provider skill"),
         })),
+        ...searchModelMentions({
+          entries: providerInstanceEntries,
+          settings,
+          query: composerTrigger.query,
+        }),
       ];
     }
     if (
@@ -2833,12 +2840,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pullRequestLookup.data,
     pullRequestProjectId,
     pullRequestRepository,
+    providerInstanceEntries,
     pullRequestTriggerNumber,
     selectedProvider,
     selectedProviderSkills,
     selectedProviderSlashCommands,
     selectedProviderStatus,
-    settings.showSkillsInSlashMenu,
+    settings,
     workspaceEntries.entries,
     homeBrowse.items,
   ]);
@@ -4128,6 +4136,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           return;
         }
         const replacement = `/${item.command.name} `;
+        const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+          snapshot.value,
+          trigger.rangeEnd,
+          replacement,
+        );
+        const applied = applyPromptReplacement(
+          trigger.rangeStart,
+          replacementRangeEnd,
+          replacement,
+          { expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd) },
+        );
+        if (applied) {
+          setComposerHighlightedItemId(null);
+        }
+        return;
+      }
+      if (item.type === "model") {
+        // A chip, not a switch: sent alone it switches this thread, sent with more the agent
+        // reads it (see `lib/modelContext`).
+        const replacement = `${formatModelContextReference(item.record)} `;
         const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
           snapshot.value,
           trigger.rangeEnd,

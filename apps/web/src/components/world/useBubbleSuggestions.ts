@@ -16,12 +16,21 @@ import {
   replaceTextRange,
 } from "../../composer-logic";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { formatModelContextReference } from "../../lib/modelContext";
+import {
+  applyProviderInstanceSettings,
+  deriveProviderInstanceEntries,
+  sortProviderInstanceEntries,
+} from "../../providerInstances";
+import { useServerConfigs } from "../../state/entities";
+import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { useComposerPathSearch } from "../../lib/composerPathSearchState";
 import { useBrowsesHome, useHomePathBrowse } from "../../lib/homePathBrowse";
 import { basenameOfPath } from "../../pierre-icons";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import type { ComposerCommandItem } from "../chat/ComposerCommandMenu";
 import { resolveComposerMenuActiveItemId } from "../chat/composerMenuHighlight";
+import { searchModelMentions } from "../chat/modelMentions";
 import {
   searchSlashCommandItems,
   slashCommandItemsForPromptPosition,
@@ -44,7 +53,7 @@ function rangeEndWithTrailingSpace(text: string, rangeEnd: number, replacement: 
 /**
  * The chat composer's suggestions for a world bubble: `@` for files and
  * folders in the agent's workspace (from `~` on the mainland), `/` for the provider's commands and skills
- * plus the bubble's own, `$` for skills. Picks insert the same text the chat
+ * plus the bubble's own, `$` for skills and models. Picks insert the same text the chat
  * inserts, so the agent reads them the same way. Thread and pull request
  * mentions are left out: they carry context records only a chat draft keeps.
  */
@@ -60,9 +69,16 @@ export function useBubbleSuggestions(input: {
   readonly commands: boolean;
 }) {
   const { environmentId, cwd, provider, slashCommands, onSlashCommand, commands } = input;
-  const showSkillsInSlashMenu = useEnvironmentSettings(
-    environmentId,
-    (settings) => settings.showSkillsInSlashMenu,
+  const settings = useEnvironmentSettings(environmentId);
+  const showSkillsInSlashMenu = settings.showSkillsInSlashMenu;
+  // Every usable provider's models, for `$` model chips.
+  const providers = useServerConfigs().get(environmentId)?.providers ?? EMPTY_SERVER_PROVIDERS;
+  const providerEntries = useMemo(
+    () =>
+      sortProviderInstanceEntries(
+        applyProviderInstanceSettings(deriveProviderInstanceEntries(providers), settings),
+      ),
+    [providers, settings],
   );
   const { trigger, setTrigger, dismissTrigger } = useComposerTriggerState(() => null);
   const [highlight, setHighlight] = useState<{
@@ -168,6 +184,7 @@ export function useBubbleSuggestions(input: {
             skill.description ??
             (skill.scope ? `${skill.scope} skill` : "Run provider skill"),
         })),
+        ...searchModelMentions({ entries: providerEntries, settings, query: trigger.query }),
       ];
     }
     return EMPTY_ITEMS;
@@ -175,6 +192,8 @@ export function useBubbleSuggestions(input: {
     browsesHome,
     homeBrowse.items,
     provider,
+    providerEntries,
+    settings,
     providerSlashCommands,
     showSkillsInSlashMenu,
     skills,
@@ -240,6 +259,9 @@ export function useBubbleSuggestions(input: {
         return replace(`/${item.command.name} `);
       case "skill":
         return replace(`$${item.skill.name} `);
+      case "model":
+        // A chip: sent alone it switches the model, sent with more the agent reads it.
+        return replace(`${formatModelContextReference(item.record)} `);
       default:
         return null;
     }

@@ -47,6 +47,7 @@ const contextChipVariants = cva(
         // A tell mention makes another agent act, so it carries a warmer accent than a look.
         "thread-tell": "[--context-chip-accent:oklch(0.62_0.16_35)]",
         citation: "[--context-chip-accent:oklch(0.62_0.16_259)]",
+        model: "[--context-chip-accent:oklch(0.62_0.13_130)]",
       },
       // Colors live in compoundVariants below so they come after the kind colors.
       state: {
@@ -74,6 +75,7 @@ const contextChipVariants = cva(
           "thread",
           "thread-tell",
           "citation",
+          "model",
         ],
         // Text, icon and fill share the accent's hue and chroma at fixed lightnesses.
         className:

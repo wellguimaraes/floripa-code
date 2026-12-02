@@ -8,6 +8,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
 
 /**
  * Inline context records: the typed payload behind every composer chip.
@@ -28,6 +29,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "mention",
   "skill",
   "thread",
+  "model",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -243,6 +245,19 @@ export const ThreadContextRecord = Schema.Struct({
 });
 export type ThreadContextRecord = typeof ThreadContextRecord.Type;
 
+/**
+ * A provider model the user named, so the agent can run something on exactly it: a delegated
+ * task or new thread, or a switch of this thread. Only the selection travels; the label is a
+ * display snapshot.
+ */
+export const ModelContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("model"),
+  instanceId: ProviderInstanceId,
+  model: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+});
+export type ModelContextRecord = typeof ModelContextRecord.Type;
+
 const isJson = Schema.is(Schema.Json);
 
 /**
@@ -280,6 +295,7 @@ export const KnownComposerContextRecord = Schema.Union([
   MentionContextRecord,
   SkillContextRecord,
   ThreadContextRecord,
+  ModelContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

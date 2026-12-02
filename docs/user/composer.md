@@ -269,6 +269,15 @@ the chip reads `@look:title` or `@tell:title`; click it to switch, or ⌘-click 
 open the thread. On mobile, tap the chip to see which one it is and switch it. On web and
 desktop you can also drag threads out of the sidebar onto the composer to attach them as look.
 
+On web and desktop you can also name a model. Type `$` followed by part of its name, such as
+`$opus`, and choose it to insert a model chip:
+
+- Send the chip on its own to switch the thread to that model, as picking it in the model picker
+  does. In the world view's new-agent bubble, it picks the new agent's model.
+- Send it with a request, such as "have $opus review this", and the agent runs the work it
+  starts on that exact model: a subagent, a new thread, or a switch of this thread. This needs
+  a provider that can use Floripa Code's tools.
+
 In a thread without a project, `@` browses the environment's machine from your home folder
 instead of searching a workspace. `@` alone lists your home folder, and each `/` you type
 moves into a folder; you can also type a path such as `@~/Documents/` or `@/etc/`. Choose a

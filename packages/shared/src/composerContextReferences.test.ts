@@ -301,6 +301,27 @@ describe("provider projection", () => {
     expect(looked).not.toContain("t3_thread_send");
   });
 
+  it("hands the agent a named model's exact selection and the tools that take it", () => {
+    const projected = projectComposerContextForProvider({
+      text: "Have [Sonnet 4.5](t3-context://v1/model/model_abc) review this",
+      records: [
+        {
+          version: 1,
+          kind: "model",
+          contextId: ctx("model_abc"),
+          label: "Sonnet 4.5",
+          instanceId: "opencode_work" as never,
+          model: "anthropic/claude-sonnet-4.5",
+        },
+      ],
+    });
+    expect(projected.startsWith("Have [Model: Sonnet 4.5; ref=model_abc] review this")).toBe(true);
+    expect(projected).toContain("providerInstanceId: opencode_work");
+    expect(projected).toContain("model: anthropic/claude-sonnet-4.5");
+    expect(projected).toContain("delegate_task");
+    expect(projected).toContain("t3_thread_configure");
+  });
+
   it("marks duplicate identities unavailable instead of choosing one payload", () => {
     const projected = projectComposerContextForProvider({
       text: "[log](t3-context://v1/terminal/ctx_t)",

@@ -29,6 +29,7 @@ import {
 import { prepareImageForAttachment, readFileAsDataUrl } from "../../lib/imageCompression";
 import { randomUUID } from "../../lib/utils";
 import { buildMessageContext } from "../../lib/composerContextRecords";
+import { modelContextRecordsInText } from "../../lib/modelContext";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { videoMimeType } from "../../types";
@@ -290,7 +291,8 @@ export function useBubbleAttachments(
       (shared?.terminalContexts.length ?? 0) > 0 ||
       (shared?.reviewComments.length ?? 0) > 0 ||
       (shared?.previewAnnotations.length ?? 0) > 0 ||
-      (shared?.threadContexts.length ?? 0) > 0;
+      (shared?.threadContexts.length ?? 0) > 0 ||
+      modelContextRecordsInText(text).length > 0;
     if (staged.length === 0 && !hasContext) return { text, attachments: [] };
     // A file restored from an earlier session has no bytes here; the full chat re-sends it.
     if (staged.some((attachment) => attachment.type === "file" && attachment.file === null)) {
@@ -299,6 +301,7 @@ export function useBubbleAttachments(
     const attachments = staged.length === 0 ? [] : await prepareFiles(staged);
     // Bound by the id the server knows: the upload's, or the local one on the data-URL path.
     const context = buildMessageContext({
+      text,
       terminalContexts: shared?.terminalContexts ?? [],
       reviewComments: shared?.reviewComments ?? [],
       previewAnnotations: shared?.previewAnnotations ?? [],

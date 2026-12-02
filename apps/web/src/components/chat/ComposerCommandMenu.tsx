@@ -33,6 +33,8 @@ import { Kbd } from "../ui/kbd";
 import { useWorldAgentColor } from "../world/worldLookStore";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
 import { PierreEntryIcon } from "./PierreEntryIcon";
+import type { ModelMentionItem } from "./modelMentions";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
@@ -86,7 +88,8 @@ export type ComposerCommandItem =
       label: string;
       description: string;
       fixedIntent: ThreadMentionIntent | null;
-    };
+    }
+  | ModelMentionItem;
 
 export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   listId: string;
@@ -211,6 +214,17 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         />
       ) : null}
       {props.item.type === "thread" ? <ThreadRowIcon thread={props.item.thread} /> : null}
+      {props.item.type === "model" ? (
+        <ProviderInstanceIcon
+          driverKind={props.item.entry.driverKind}
+          displayName={props.item.entry.displayName}
+          accentColor={props.item.entry.accentColor}
+          acpRegistryAgentId={props.item.entry.acpRegistryAgentId}
+          acpRegistryIconUrl={props.item.entry.acpRegistryIconUrl}
+          className="size-4 shrink-0"
+          iconClassName="size-4"
+        />
+      ) : null}
       {pullRequestPresentation ? (
         <pullRequestPresentation.Icon
           role="img"

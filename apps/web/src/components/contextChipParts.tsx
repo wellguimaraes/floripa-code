@@ -1,5 +1,9 @@
-import type { EnvironmentId, PullRequestContextMetadata } from "@t3tools/contracts";
-import { CircleDashedIcon, FilmIcon, ImageIcon } from "lucide-react";
+import type {
+  EnvironmentId,
+  ModelContextRecord,
+  PullRequestContextMetadata,
+} from "@t3tools/contracts";
+import { CircleDashedIcon, CpuIcon, FilmIcon, ImageIcon } from "lucide-react";
 import {
   useEffect,
   useState,
@@ -377,6 +381,20 @@ export function UnresolvedChip(props: { label: string; tooltip: string; copyMark
       aria-label={`Unavailable context, ${props.label}`}
       data-markdown-copy={props.copyMarkdown}
       tooltip={props.tooltip}
+    />
+  );
+}
+
+/** A provider model the user named; the tooltip shows the exact selection the agent receives. */
+export function ModelChip(props: { record: ModelContextRecord; copyMarkdown?: string }) {
+  return (
+    <ContextChipShell
+      kind="model"
+      icon={<CpuIcon />}
+      label={props.record.label}
+      aria-label={`Model, ${props.record.label}`}
+      data-markdown-copy={props.copyMarkdown}
+      tooltip={`${props.record.model}\n${props.record.instanceId}`}
     />
   );
 }

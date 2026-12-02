@@ -194,6 +194,7 @@ import {
   isStandaloneArchiveAgentPrompt,
   parseStandaloneComposerSlashCommand,
 } from "../composer-logic";
+import { standaloneModelContext } from "../lib/modelContext";
 import {
   derivePendingApprovals,
   derivePendingUserInputs,
@@ -8692,6 +8693,7 @@ export default function ChatView(props: ChatViewProps) {
             text: editText,
             attachments: uploads,
             newContext: buildMessageContext({
+              text: editText,
               terminalContexts: composerTerminalContexts.filter(
                 (context) => context.text.trim().length > 0,
               ),
@@ -8813,6 +8815,25 @@ export default function ChatView(props: ChatViewProps) {
       archiveActiveThread();
       return;
     }
+    // A lone model chip switches this thread's model, as picking it in the model picker does.
+    const standaloneModel = standaloneModelContext(trimmed);
+    if (
+      standaloneModel !== null &&
+      composerImages.length === 0 &&
+      composerFiles.length === 0 &&
+      sendableComposerTerminalContexts.length === 0 &&
+      composerPreviewAnnotations.length === 0 &&
+      composerReviewComments.length === 0 &&
+      composerThreadContexts.length === 0
+    ) {
+      // Refused (another provider on a started thread), the chip stays and a toast says why.
+      if (onProviderModelSelect(standaloneModel.instanceId, standaloneModel.model)) {
+        promptRef.current = "";
+        clearComposerDraftContent(composerDraftTarget);
+        composerRef.current?.resetCursorState();
+      }
+      return;
+    }
     if (
       !directAnnotation &&
       sendInteractionModeEnabled &&
@@ -8849,6 +8870,7 @@ export default function ChatView(props: ChatViewProps) {
       const followUpSent = await onSubmitPlanFollowUp({
         text: followUp.text,
         context: buildMessageContext({
+          text: followUp.text,
           terminalContexts: sendableComposerTerminalContexts,
           reviewComments: composerReviewComments,
           previewAnnotations: composerPreviewAnnotations,
@@ -8967,6 +8989,7 @@ export default function ChatView(props: ChatViewProps) {
     // rebinds them to the persisted id.
     const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
       buildMessageContext({
+        text: messageTextForSend,
         terminalContexts: composerTerminalContextsSnapshot,
         reviewComments: composerReviewCommentsSnapshot,
         previewAnnotations: composerPreviewAnnotationsSnapshot,
@@ -10541,8 +10564,12 @@ export default function ChatView(props: ChatViewProps) {
   );
 
   const onProviderModelSelect = useCallback(
-    (instanceId: ProviderInstanceId, model: string, options?: { focusComposer?: boolean }) => {
-      if (!activeThread) return;
+    (
+      instanceId: ProviderInstanceId,
+      model: string,
+      options?: { focusComposer?: boolean },
+    ): boolean => {
+      if (!activeThread) return false;
       // Look up the configured instance so model normalization and custom
       // model lookup stay scoped to that exact instance. Unknown instance ids
       // are rejected by returning early; the server remains authoritative too.
@@ -10555,7 +10582,7 @@ export default function ChatView(props: ChatViewProps) {
         resolvedDriverKind !== lockedProvider
       ) {
         if (options?.focusComposer !== false) scheduleComposerFocus();
-        return;
+        return false;
       }
       if (
         !supportsProviderSwitchingViaHandoff &&
@@ -10571,7 +10598,7 @@ export default function ChatView(props: ChatViewProps) {
           currentEntry.continuation.groupKey !== entry.continuation.groupKey
         ) {
           if (options?.focusComposer !== false) scheduleComposerFocus();
-          return;
+          return false;
         }
       }
       const resolvedModel = resolveAppModelSelectionForInstance(
@@ -10582,7 +10609,7 @@ export default function ChatView(props: ChatViewProps) {
       );
       if (!resolvedModel) {
         if (options?.focusComposer !== false) scheduleComposerFocus();
-        return;
+        return false;
       }
       // Restore this model's own remembered options; without any, start it
       // from its default rather than carrying the previous model's over.
@@ -10609,7 +10636,7 @@ export default function ChatView(props: ChatViewProps) {
           description: modelChangeBlockReason.description,
         });
         if (options?.focusComposer !== false) scheduleComposerFocus();
-        return;
+        return false;
       }
       setComposerDraftModelSelection(
         scopeThreadRef(activeThread.environmentId, activeThread.id),
@@ -10620,6 +10647,7 @@ export default function ChatView(props: ChatViewProps) {
       );
       setStickyComposerModelSelection(nextModelSelection);
       if (options?.focusComposer !== false) scheduleComposerFocus();
+      return true;
     },
     [
       activeThread,

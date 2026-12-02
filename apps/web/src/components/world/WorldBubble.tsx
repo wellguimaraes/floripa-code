@@ -22,6 +22,7 @@ import {
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { isStandaloneArchiveAgentPrompt } from "../../composer-logic";
+import { standaloneModelContext } from "../../lib/modelContext";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useThreadActions } from "../../hooks/useThreadActions";
@@ -381,6 +382,18 @@ export function WorldBubble(props: {
     if (!hasAttachments && isStandaloneArchiveAgentPrompt(message)) {
       setText("");
       return archive(null, false);
+    }
+    // A lone model chip switches this thread's model, as the chat does.
+    const standaloneModel = hasAttachments ? null : standaloneModelContext(message);
+    if (standaloneModel !== null) {
+      if (model === null) {
+        setState({ phase: "error", message: "The model list is still loading." });
+      } else if (
+        model.picker.onInstanceModelChange(standaloneModel.instanceId, standaloneModel.model)
+      ) {
+        setText("");
+      }
+      return;
     }
     if (thread === null || state.phase === "sending" || attachments.preparing) return;
     setState({ phase: "sending" });

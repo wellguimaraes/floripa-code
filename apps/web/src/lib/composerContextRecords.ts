@@ -34,6 +34,7 @@ import {
 } from "./composerContextReferences";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import type { AttachmentUploadState } from "./attachmentUploadState";
+import { modelContextRecordsInText } from "./modelContext";
 import { normalizeElementContextSelection } from "./elementContext";
 import {
   formatTerminalContextLabel,
@@ -323,6 +324,8 @@ export function attachmentContextRecord(
 }
 
 export function buildMessageContext(input: {
+  /** The message text: its model chips carry their own records (see `modelContext`). */
+  text?: string;
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
@@ -345,6 +348,7 @@ export function buildMessageContext(input: {
       }),
     ),
     ...(input.attachments ?? []).map(attachmentContextRecord),
+    ...modelContextRecordsInText(input.text ?? ""),
   ];
   return records.length === 0 ? undefined : { version: 1, records };
 }
