@@ -573,7 +573,7 @@ export default function FileBrowserPanel({
         aria-label={`${projectName} files`}
         // A step below the header, so the first row's highlight does not touch its divider.
         className="min-h-0 flex-1 overflow-hidden pt-2"
-        style={pierreTreeStyle(resolvedTheme)}
+        style={pierreTreeStyle(resolvedTheme, "var(--color-code)")}
       />
     </div>
   );
