@@ -89,6 +89,7 @@ import {
   RuntimeMode,
   TerminalOpenInput,
   type WorktreeSetupSnapshot,
+  missingWorkspacePath,
 } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -436,6 +437,9 @@ import { isWorktreeScopeShared } from "../terminalPanel";
 import type { KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useEnvironmentQuery } from "../state/query";
+import { filesystemEnvironment } from "../state/filesystem";
+import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
+import { missingWorkspaceBannerItem } from "./chat/ThreadWorkspaceDialog";
 import { useEnvironmentScope } from "~/state/session";
 import {
   environmentServerConfigsAtom,
@@ -1892,11 +1896,15 @@ export default function ChatView(props: ChatViewProps) {
     widthStorageKey: `floripacode:preview-panel-width:${activeThreadKey}`,
   });
   const activeThreadShell = useThreadShell(isServerThread ? activeThreadRef : null);
+  // The composer's missing-workspace notice replaces the raw failure text.
+  const missingWorkspaceFailurePath = missingWorkspacePath(serverRuntime?.lastError);
   const timelineThreadError =
-    serverRuntime?.status === "failed" &&
-    serverRuntime.lastErrorClass === "usage_limit" &&
-    activeThreadShell?.latestRun &&
-    visibleThreadError === serverRuntime.lastError
+    visibleThreadError === (serverRuntime?.lastError ?? null) &&
+    visibleThreadError !== null &&
+    ((serverRuntime?.status === "failed" &&
+      serverRuntime.lastErrorClass === "usage_limit" &&
+      activeThreadShell?.latestRun) ||
+      missingWorkspaceFailurePath !== undefined)
       ? null
       : visibleThreadError;
 
@@ -2175,6 +2183,59 @@ export default function ChatView(props: ChatViewProps) {
         : activeProjectClone.phase === "done"
           ? null
           : "Repository not cloned";
+  // A failed turn names the folder it could not open. While that is still the thread's folder
+  // and it is still gone, sending waits for the user to restore or replace it.
+  const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
+  const workspacePath = activeThreadShell?.worktreePath ?? activeProject?.workspaceRoot;
+  const workspaceFailed =
+    isServerThread && workspacePath !== undefined && missingWorkspaceFailurePath === workspacePath;
+  const workspaceRecovery = useEnvironmentQuery(
+    workspaceFailed
+      ? filesystemEnvironment.browse({
+          environmentId,
+          input: {
+            partialPath: /[\\/]$/.test(workspacePath) ? workspacePath : `${workspacePath}/`,
+          },
+        })
+      : null,
+  );
+  // Listing the folder succeeds only when it exists. A failed check that is not "no such folder",
+  // such as a connection without filesystem read, must not block sending.
+  const workspaceRecoveryFailure = workspaceRecovery.failure as { readonly _tag?: string } | null;
+  const missingWorkspace =
+    workspaceFailed && !workspaceRecovery.isSuccess
+      ? workspaceRecovery.error === null ||
+        workspaceRecoveryFailure?._tag === "FilesystemBrowseError"
+        ? {
+            path: workspacePath,
+            changeProject: activeThreadShell?.worktreePath == null,
+            canMove:
+              canMoveWorkspace &&
+              canOperateThread &&
+              activeThreadShell?.archivedAt == null &&
+              activeThreadShell?.lineage.relationshipToParent !== "subagent",
+          }
+        : null
+      : null;
+  const missingWorkspaceBanner = useMemo<ComposerBannerStackItem | null>(
+    () =>
+      missingWorkspace === null || activeThreadRef === null
+        ? null
+        : missingWorkspaceBannerItem({
+            thread: activeThreadRef,
+            ...missingWorkspace,
+            checking: workspaceRecovery.isPending,
+            onCheck: workspaceRecovery.refresh,
+          }),
+    [
+      activeThreadRef,
+      missingWorkspace?.path,
+      missingWorkspace?.changeProject,
+      missingWorkspace?.canMove,
+      workspaceRecovery.isPending,
+      workspaceRecovery.refresh,
+    ],
+  );
   const projectCloneBannerItem = useMemo<ComposerBannerStackItem | null>(() => {
     if (!activeProjectClone || !activeProjectRef || activeProjectClone.phase === "done") {
       return null;
@@ -7321,7 +7382,7 @@ export default function ChatView(props: ChatViewProps) {
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0 ||
     showPlanFollowUpPrompt;
-  const compactDisabled = compactThreadUnavailable;
+  const compactDisabled = compactThreadUnavailable || missingWorkspace !== null;
   const compactDisabledReason = compactDisabled
     ? !canOperateThread
       ? "This connection cannot change threads."
@@ -7490,6 +7551,7 @@ export default function ChatView(props: ChatViewProps) {
     // The user asked for this one, so it leads the notice tier instead of trailing it.
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
+    const missingWorkspaceItems = missingWorkspaceBanner === null ? [] : [missingWorkspaceBanner];
     // An approval's feedback goes to that approval; the armed session waits for the next message.
     const freshSessionItems =
       freshSessionAvailable && freshSessionArmed && activePendingApproval === null
@@ -7502,6 +7564,7 @@ export default function ChatView(props: ChatViewProps) {
         ...limitRecoveryItems,
         ...usageLimitsItems,
         ...projectCloneItems,
+        ...missingWorkspaceItems,
         ...freshSessionItems,
         ...systemComposerBannerItems,
       ];
@@ -7512,6 +7575,7 @@ export default function ChatView(props: ChatViewProps) {
       ...limitRecoveryItems,
       ...usageLimitsItems,
       ...projectCloneItems,
+      ...missingWorkspaceItems,
       ...freshSessionItems,
       ...systemComposerBannerItems,
       {
@@ -7566,6 +7630,7 @@ export default function ChatView(props: ChatViewProps) {
     isRestoringThreadBranch,
     localCheckoutBranchMismatch,
     projectCloneBannerItem,
+    missingWorkspaceBanner,
     showBranchMismatchBanner,
     systemComposerBannerItems,
     usageLimitsBanner,
@@ -8406,6 +8471,7 @@ export default function ChatView(props: ChatViewProps) {
   const onResume = async () => {
     if (
       !activeThread ||
+      missingWorkspace !== null ||
       (resumableRunId === null && !hasHeldQueuedRuns) ||
       isSendBusy ||
       isResuming ||
@@ -8538,6 +8604,9 @@ export default function ChatView(props: ChatViewProps) {
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       !activeThread ||
+      // Saving a queued edit is fine; steering or restarting with it starts a turn.
+      (missingWorkspace !== null &&
+        (editingQueuedRun === null || dispatchMode === "steer" || dispatchMode === "restart")) ||
       isSendBusy ||
       isConnecting ||
       isRevertingCheckpoint ||
@@ -11685,7 +11754,10 @@ export default function ChatView(props: ChatViewProps) {
                                 canInterrupt={canInterruptRunningThread}
                                 isConnecting={isConnecting}
                                 isSendBusy={isSendBusy || isSavingQueuedEdit || isResuming}
-                                canResume={resumableRunId !== null || hasHeldQueuedRuns}
+                                canResume={
+                                  (resumableRunId !== null || hasHeldQueuedRuns) &&
+                                  missingWorkspace === null
+                                }
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread
@@ -11700,7 +11772,10 @@ export default function ChatView(props: ChatViewProps) {
                                             ? "Messages loading"
                                             : worktreeSetupBlocksSend
                                               ? "Preparing worktree"
-                                              : projectCloneSendBlockReason
+                                              : missingWorkspace !== null &&
+                                                  editingQueuedRun === null
+                                                ? "Workspace folder missing"
+                                                : projectCloneSendBlockReason
                                 }
                                 isPreparingWorktree={isPreparingWorktree}
                                 header={
@@ -11718,6 +11793,7 @@ export default function ChatView(props: ChatViewProps) {
                                       threadId={activeThread.id}
                                       optimisticMessages={optimisticUserMessages}
                                       editingRunId={editingQueuedRun?.runId ?? null}
+                                      workspaceMissing={missingWorkspace !== null}
                                       onEditQueuedRun={beginEditingQueuedRun}
                                       onCancelEdit={cancelEditingQueuedRun}
                                     />

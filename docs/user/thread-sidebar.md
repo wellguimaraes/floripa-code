@@ -39,6 +39,19 @@ moves and the agent keeps working in the same place. Other threads in that folde
 move with it. Rename the project in its settings, and use **Initialize Git** to
 get branch and diff controls.
 
+### Move a thread to another project
+
+Pick **Move to project…** from an idle thread's menu or the command palette. The
+thread keeps its conversation. Its next message runs in the destination project's
+folder; files stay where they were. A thread that is working must finish or stop
+first.
+
+If a turn fails because the thread's folder is gone, sending pauses and a notice
+appears above the composer. If you restore the folder yourself, pick **Check
+again**. Otherwise pick **Change project folder** (or **Choose folder**, for a
+thread in a worktree) and enter the folder's new path, or pick **Continue without
+project** to move only this thread to an empty folder managed by Floripa Code.
+
 ### Start in the background
 
 In a desktop browser or the desktop app, press `Cmd+Enter` on macOS or `Ctrl+Enter`

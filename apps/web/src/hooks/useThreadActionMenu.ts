@@ -48,7 +48,13 @@ import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
-import { canTurnThreadIntoProject, threadTagMenuState, useThreadActions } from "./useThreadActions";
+import { openThreadWorkspaceDialog } from "../state/threadWorkspace";
+import {
+  canMoveThreadWorkspace,
+  canTurnThreadIntoProject,
+  threadTagMenuState,
+  useThreadActions,
+} from "./useThreadActions";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -221,6 +227,7 @@ export function useThreadActionMenu(input: {
       supports,
       snoozePresets,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      canMoveWorkspace: canMoveThreadWorkspace(threadRef),
       ...(tagState ? { tags: tagState } : {}),
     });
     const items = world ? worldThreadActionMenuItems(allItems) : allItems;
@@ -318,6 +325,9 @@ export function useThreadActionMenu(input: {
           await reportFailure("Failed to unpin thread", () => confirmAndUnpinThread(threadRef));
           return;
         }
+        case "move-workspace":
+          openThreadWorkspaceDialog(threadRef, "project");
+          return;
         case "turn-into-project": {
           const result = await turnThreadIntoProject(threadRef);
           if (result._tag === "Success") {
