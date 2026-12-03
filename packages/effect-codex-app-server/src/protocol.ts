@@ -20,6 +20,7 @@ const isCodexAppServerError = Schema.is(CodexError.CodexAppServerError);
 const MAX_BUFFERED_RAW_MESSAGES = 32;
 // Bound JSONL lines before joining and parsing; the LF delimiter is excluded.
 const MAX_INCOMING_MESSAGE_BYTES = 128 * 1024 * 1024;
+const EXIT_STATUS_GRACE = "250 millis";
 
 export interface CodexAppServerProtocolLogEvent {
   readonly direction: "incoming" | "outgoing";
@@ -227,6 +228,26 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
           true,
         ] as const;
       }).pipe(Effect.flatten);
+
+    // Node ends stdout before it reports the exit of a crashed process, so wait briefly
+    // for the exit status. Pipes can also close while the process keeps running, so the
+    // wait must not hang pending requests.
+    const exitStatusOr = (
+      fallback: CodexError.CodexAppServerError,
+      operation: "read-input-stream" | "write-output-stream",
+    ) =>
+      options.terminationError === undefined
+        ? Effect.succeed(fallback)
+        : options.terminationError.pipe(
+            Effect.timeoutOrElse({
+              duration: EXIT_STATUS_GRACE,
+              orElse: () => Effect.succeed(fallback),
+            }),
+            // A defect here would leave termination marked handled but unfinished.
+            Effect.catchDefect((cause) =>
+              Effect.succeed(new CodexError.CodexAppServerTransportError({ operation, cause })),
+            ),
+          );
 
     const offerOutgoing = (message: Record<string, unknown>) =>
       Effect.gen(function* () {
@@ -473,19 +494,10 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
               onFailure: (error) => handleTermination(() => Effect.succeed(error)),
               onSuccess: () =>
                 handleTermination(() =>
-                  options.terminationError === undefined
-                    ? Effect.succeed(new CodexError.CodexAppServerInputStreamEndedError({}))
-                    : options.terminationError.pipe(
-                        // A defect here would leave termination marked handled but unfinished.
-                        Effect.catchDefect((cause) =>
-                          Effect.succeed(
-                            new CodexError.CodexAppServerTransportError({
-                              operation: "read-input-stream",
-                              cause,
-                            }),
-                          ),
-                        ),
-                      ),
+                  exitStatusOr(
+                    new CodexError.CodexAppServerInputStreamEndedError({}),
+                    "read-input-stream",
+                  ),
                 ),
             }),
           ),
@@ -507,11 +519,13 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       Stream.run(options.stdio.stdout()),
       Effect.catchCause((cause) =>
         handleTermination(() =>
-          Effect.succeed(
+          // Writing to a process that already exited fails with EPIPE; report the exit.
+          exitStatusOr(
             new CodexError.CodexAppServerTransportError({
               operation: "write-output-stream",
               cause: Cause.squash(cause),
             }),
+            "write-output-stream",
           ),
         ),
       ),
