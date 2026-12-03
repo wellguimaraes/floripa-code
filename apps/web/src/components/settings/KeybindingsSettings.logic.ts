@@ -66,6 +66,7 @@ export type KeybindingCommandOption = KeybindingCommand;
 const CORE_WHEN_VARIABLES = [
   "terminalFocus",
   "terminalOpen",
+  "composerEmpty",
   "isWeb",
   "isDesktop",
   "true",
