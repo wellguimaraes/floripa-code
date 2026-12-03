@@ -664,6 +664,7 @@ describe("CodexAdapterV2 process spawning", () => {
         model: "gpt-5.4",
         config: {
           "tools.update_plan.enabled": true,
+          "features.concurrent_reasoning_summaries": true,
           mcp_servers: {
             "floripa-code": {
               url: "http://127.0.0.1:43123/mcp",
