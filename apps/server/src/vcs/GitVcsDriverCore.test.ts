@@ -1020,6 +1020,58 @@ it.effect("remote status of a repository without remotes skips remote lookups", 
   ),
 );
 
+it.effect("picks a free branch suffix from one branch listing", () =>
+  Effect.gen(function* () {
+    const { driver, spawned } = yield* withRecordedGitArgs();
+    const cwd = yield* makeTmpDir();
+    const { initialBranch } = yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["branch", "topic"]);
+    yield* git(cwd, ["branch", "topic-1"]);
+
+    const renamed = yield* driver.renameBranch({
+      cwd,
+      oldBranch: initialBranch,
+      newBranch: "topic",
+    });
+
+    assert.equal(renamed.branch, "topic-2");
+    // No per-candidate `show-ref` probes.
+    assert.deepStrictEqual(
+      spawned.filter((args) => args.some((arg) => arg.startsWith("refs/heads/topic"))),
+      [],
+    );
+  }).pipe(
+    Effect.provide(layerTest),
+    Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer))),
+  ),
+);
+
+it.effect("refuses exhausted automatic branch suffixes without changing branches", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    const { initialBranch } = yield* initRepoWithCommit(cwd);
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const oid = yield* git(cwd, ["rev-parse", "HEAD"]);
+    for (let index = 0; index <= 100; index += 1) {
+      yield* git(cwd, [
+        "update-ref",
+        `refs/heads/${index === 0 ? "topic" : `topic-${index}`}`,
+        oid,
+      ]);
+    }
+
+    const result = yield* driver
+      .renameBranch({ cwd, oldBranch: initialBranch, newBranch: "topic" })
+      .pipe(Effect.result);
+
+    assert.isTrue(Result.isFailure(result));
+    if (Result.isFailure(result)) {
+      assert.include(result.failure.detail, "Could not find an available branch name");
+    }
+    assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([
   {
     name: "HTTPS credentials",
