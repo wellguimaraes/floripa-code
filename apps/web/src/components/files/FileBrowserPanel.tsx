@@ -6,6 +6,7 @@ import type {
 import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ChevronsDownUp, ChevronsUpDown } from "lucide";
 import { SearchIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -190,6 +191,8 @@ export default function FileBrowserPanel({
       const clicked = await api.contextMenu.show(
         [
           ...fileMenuItems,
+          { id: "copy-path", label: "Copy path" },
+          { id: "copy-relative-path", label: "Copy relative path" },
           { id: "copy-mention", label: "Copy mention" },
           { id: "add-to-chat", label: "Add to chat" },
         ],
@@ -204,14 +207,28 @@ export default function FileBrowserPanel({
         await fileContextMenu.activate(clicked as FileContextMenuAction, fileTarget);
         return;
       }
-      if (clicked === "copy-mention") {
+      if (
+        clicked === "copy-path" ||
+        clicked === "copy-relative-path" ||
+        clicked === "copy-mention"
+      ) {
+        const copyingMention = clicked === "copy-mention";
+        const text = copyingMention
+          ? mention
+          : clicked === "copy-path"
+            ? resolvePathLinkTarget(relativePath, cwd)
+            : relativePath;
         try {
-          await writeTextToClipboard(mention);
-          toastManager.add({ type: "success", title: "Mention copied", description: relativePath });
+          await writeTextToClipboard(text);
+          toastManager.add({
+            type: "success",
+            title: copyingMention ? "Mention copied" : "Path copied",
+            description: copyingMention ? relativePath : text,
+          });
         } catch (error) {
           toastManager.add({
             type: "error",
-            title: "Failed to copy mention",
+            title: copyingMention ? "Failed to copy mention" : "Failed to copy path",
             description: error instanceof Error ? error.message : "An error occurred.",
           });
         }
