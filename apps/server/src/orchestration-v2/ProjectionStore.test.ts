@@ -691,6 +691,85 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
     }),
   );
+  it.effect("status and run filtered turn-item reads seek an index, not the whole thread", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threadId = yield* addRolledBackRecoveryCandidate("filtered-items");
+      const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+      const runItem = TurnItemId.make("item:filtered-items:rolled-back");
+      const runlessItem = TurnItemId.make("item:filtered-items:runless");
+      yield* store.apply({
+        id: EventId.make("event:filtered-items:runless"),
+        type: "turn-item.updated",
+        threadId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: runlessItem,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "completed",
+          title: "run-less note",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "command_execution",
+          input: "true",
+        },
+      });
+      const cases = [
+        [{ turnItemStatuses: ["running"] }, [runItem], "turn_items_thread_type_idx"],
+        [
+          { turnItemRunId: run.id },
+          [runItem],
+          "turn_items_thread_run_idx (thread_id=? AND run_id=?)",
+        ],
+        [
+          { turnItemRunIds: [run.id] },
+          [runItem],
+          "turn_items_thread_run_idx (thread_id=? AND run_id=?)",
+        ],
+        [
+          { turnItemRunIds: [null] },
+          [runlessItem],
+          "turn_items_thread_run_idx (thread_id=? AND run_id=?)",
+        ],
+        [
+          { turnItemRunIds: [run.id, null] },
+          [runItem, runlessItem],
+          "turn_items_thread_run_idx (thread_id=? AND run_id=?)",
+        ],
+      ] as const;
+      for (const [filter, expectedIds, seek] of cases) {
+        const { statements, tracer } = traceSqlStatements();
+        const records = yield* store
+          .getThreadRecords(threadId, ["turnItems"], filter)
+          .pipe(Effect.withTracer(tracer));
+        assert.deepEqual(
+          records.turnItems.map((item) => item.id),
+          [...expectedIds],
+        );
+        const statement = statements.find((candidate) =>
+          candidate.includes("FROM orchestration_v2_projection_turn_items"),
+        );
+        assert.isDefined(statement);
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${statement}`,
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(plan, seek);
+      }
+    }),
+  );
   it.effect(
     "keeps restart-cancelled work through a stale run.updated",
     () => restartCancelledWorkSurvivesStaleRunUpdate,
@@ -2997,21 +3076,32 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const [originalRow] = yield* sql<{
         payload_json: string;
       }>`SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
-      for (const [field, value] of [
-        ["archivedAt", DateTime.formatIso(now)],
-        ["settledOverride", "settled"],
-      ]) {
-        yield* sql`UPDATE orchestration_v2_projection_threads
-          SET payload_json = json_set(payload_json, ${`$.${field}`}, ${value})
-          WHERE thread_id = ${threadId}`;
-        assert.isUndefined(
-          (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).find(
+      const limitThread = (yield* store.getThreadProjection(threadId)).thread;
+      for (const archivedAt of [now, null]) {
+        yield* store.apply({
+          id: EventId.make(`event:limit-shell:archived:${archivedAt !== null}`),
+          type: archivedAt === null ? "thread.unarchived" : "thread.archived",
+          threadId,
+          occurredAt: now,
+          payload: { ...limitThread, archivedAt },
+        });
+        assert.strictEqual(
+          (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).some(
             (row) => row.id === threadId,
           ),
+          archivedAt === null,
         );
-        yield* sql`UPDATE orchestration_v2_projection_threads
-          SET payload_json = ${originalRow!.payload_json} WHERE thread_id = ${threadId}`;
       }
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.settledOverride', 'settled')
+        WHERE thread_id = ${threadId}`;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).find(
+          (row) => row.id === threadId,
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = ${originalRow!.payload_json} WHERE thread_id = ${threadId}`;
       yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${DateTime.formatIso(now)} WHERE thread_id = ${threadId}`;
       assert.isUndefined(
         (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).find(
