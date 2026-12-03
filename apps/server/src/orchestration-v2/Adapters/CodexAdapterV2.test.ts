@@ -2662,6 +2662,92 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect("stops a partial proposed plan when its turn is interrupted", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "partial-plan-thread";
+      const nativeTurnId = "partial-plan-turn";
+      const prompt = "Plan the change.";
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "partial-plan-interrupted",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+            {
+              type: "emit_inbound",
+              label: "plan started",
+              frame: {
+                method: "item/started",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  item: { type: "plan", id: "probe-plan", text: "" },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "plan delta",
+              frame: {
+                method: "item/plan/delta",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "probe-plan",
+                  delta: "Partial plan",
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "turn interrupted",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "interrupted" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("partial-plan-attempt"),
+          text: prompt,
+        }),
+      );
+      yield* harness.firstTerminal;
+      assert.equal(harness.terminalEvents()[0]?.status, "interrupted");
+      const planItems = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "proposed_plan"
+          ? [event.turnItem]
+          : [],
+      );
+      const planNodes = harness.events.flatMap((event) =>
+        event.type === "node.updated" && event.node.kind === "plan" ? [event.node] : [],
+      );
+      const lastItem = planItems.at(-1);
+      const lastNode = planNodes.at(-1);
+      assert.deepInclude(lastItem, {
+        markdown: "Partial plan",
+        status: "interrupted",
+        streaming: false,
+      });
+      assert.isNotNull(lastItem?.completedAt);
+      assert.equal(lastNode?.status, "interrupted");
+      assert.isNotNull(lastNode?.completedAt);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+      ),
+    ),
+  );
+
   it.effect("sends currency-sigil skill mentions to Codex as $ mentions", () =>
     Effect.gen(function* () {
       const nativeThreadId = "skill-sigil-thread";

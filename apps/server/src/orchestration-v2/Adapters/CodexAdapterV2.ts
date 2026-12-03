@@ -1850,8 +1850,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const providerRetries = yield* Ref.make(
           new Map<ProviderTurnId, ActiveCodexProviderRetry>(),
         );
-        // Streamed plan text per plan item, dropped when the item completes.
-        const planDeltas = new Map<string, string>();
+        // Streamed plan text per plan item, dropped when the item or its turn completes.
+        const planDeltas = new Map<
+          string,
+          { readonly turnId: string; readonly markdown: string }
+        >();
         const planIds = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact["id"]>());
         const pendingRuntimeRequests = yield* Ref.make(
           new Map<string, PendingCodexRuntimeRequest>(),
@@ -3871,10 +3874,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly status: OrchestrationV2PlanArtifact["status"];
           readonly markdown: string;
           readonly completed?: boolean;
+          readonly interrupted?: boolean;
         }) =>
           Effect.gen(function* () {
             const updatedAt = yield* DateTime.now;
-            const completedAt = input.completed === true ? updatedAt : null;
+            const ended = input.completed === true || input.interrupted === true;
+            const lifecycle =
+              input.interrupted === true ? "interrupted" : ended ? "completed" : "running";
+            const completedAt = ended ? updatedAt : null;
             const planId = yield* resolvePlanId(input.context, input.nativeItemId);
             const nodeId = idAllocator.derive.nodeFromProviderItem({
               driver: CODEX_PROVIDER,
@@ -3904,7 +3911,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               parentNodeId: input.context.itemParentNodeId,
               rootNodeId: input.context.rootNodeId,
               kind: "plan",
-              status: input.completed === true ? "completed" : "running",
+              status: lifecycle,
               countsForRun: false,
               providerThreadId: input.context.providerThread.id,
               providerTurnId: input.context.providerTurnId,
@@ -3924,7 +3931,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeItemRef: codexNativeItemRef(input.nativeItemId),
               parentItemId: null,
               ordinal,
-              status: input.completed === true ? "completed" : "running",
+              status: lifecycle,
               title: null,
               startedAt,
               completedAt,
@@ -3932,7 +3939,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               type: "proposed_plan",
               planId,
               markdown: input.markdown,
-              streaming: input.completed !== true,
+              streaming: !ended,
             };
             return { node, plan, turnItem };
           });
@@ -4234,8 +4241,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
             yield* completeProviderRetry(context, yield* DateTime.now);
-            const markdown = `${planDeltas.get(payload.itemId) ?? ""}${payload.delta}`;
-            planDeltas.set(payload.itemId, markdown);
+            const markdown = `${planDeltas.get(payload.itemId)?.markdown ?? ""}${payload.delta}`;
+            planDeltas.set(payload.itemId, { turnId: payload.turnId, markdown });
             const artifacts = yield* buildProposedPlanArtifacts({
               context,
               nativeItemId: payload.itemId,
@@ -4910,7 +4917,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const markdown =
                 payload.item.text.length > 0
                   ? payload.item.text
-                  : (planDeltas.get(payload.item.id) ?? "");
+                  : (planDeltas.get(payload.item.id)?.markdown ?? "");
               planDeltas.delete(payload.item.id);
               // A finished proposal stays active until Implement consumes it.
               const artifacts = yield* buildProposedPlanArtifacts({
@@ -5771,6 +5778,36 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               yield* agentMessageDeltas.flushTurn(input.nativeTurnId);
               yield* reasoningDeltas.flushTurn(input.nativeTurnId);
+              // A plan the turn never completed stops streaming with the turn.
+              for (const [itemId, partial] of planDeltas) {
+                if (partial.turnId !== input.nativeTurnId) continue;
+                planDeltas.delete(itemId);
+                const interrupted = input.status !== "completed";
+                const artifacts = yield* buildProposedPlanArtifacts({
+                  context: input.context,
+                  nativeItemId: itemId,
+                  // A finished proposal stays active until Implement consumes it.
+                  status: "active",
+                  markdown: partial.markdown,
+                  completed: !interrupted,
+                  interrupted,
+                }).pipe(Effect.orDie);
+                yield* emitProviderEvent({
+                  type: "node.updated",
+                  driver: CODEX_PROVIDER,
+                  node: artifacts.node,
+                });
+                yield* emitProviderEvent({
+                  type: "plan.updated",
+                  driver: CODEX_PROVIDER,
+                  plan: artifacts.plan,
+                });
+                yield* emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CODEX_PROVIDER,
+                  turnItem: artifacts.turnItem,
+                });
+              }
               for (const [key, part] of reasoningParts) {
                 if (part.turnId === input.nativeTurnId) reasoningParts.delete(key);
               }
