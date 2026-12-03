@@ -46,6 +46,13 @@ describe("V2 preview upgrade", () => {
         [63, "WebhookDedupe"],
         [64, "ScheduledTaskThreadMode"],
         [65, "ThreadMessageSearch"],
+        [66, "CommandReadIndexes"],
+        [67, "TurnItemTypeStatusIndex"],
+        [68, "TurnItemMessageOrdinalIndex"],
+        [69, "TurnStartReadIndexes"],
+        [70, "LastExecutedRunIndex"],
+        [71, "TurnItemCounts"],
+        [72, "ThreadItemCounts"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -134,6 +141,13 @@ describe("V2 preview upgrade", () => {
         [63, "WebhookDedupe"],
         [64, "ScheduledTaskThreadMode"],
         [65, "ThreadMessageSearch"],
+        [66, "CommandReadIndexes"],
+        [67, "TurnItemTypeStatusIndex"],
+        [68, "TurnItemMessageOrdinalIndex"],
+        [69, "TurnStartReadIndexes"],
+        [70, "LastExecutedRunIndex"],
+        [71, "TurnItemCounts"],
+        [72, "ThreadItemCounts"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

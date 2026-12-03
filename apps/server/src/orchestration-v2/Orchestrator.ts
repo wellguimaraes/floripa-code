@@ -1022,6 +1022,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // Command decisions need control records, not historical assistant/tool output.
   // Handoff preparation explicitly reads its history after choosing a strategy.
+  // This runs inside the write transaction for every command, so finished leaf
+  // nodes of finished runs stay unread: busy threads hold thousands of them.
   const readCommandProjection = (threadId: ThreadId) =>
     projectionStore
       .getThreadRecords(
@@ -1040,7 +1042,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           "checkpointScopes",
           "contextTransfers",
         ],
-        { turnItemTypes: ["user_message", "error"], messageRoles: ["user"] },
+        {
+          turnItemTypes: ["user_message", "error"],
+          messageRoles: ["user"],
+          omitSettledLeafNodes: true,
+          // Commands act on pending forks and merge-backs only; consumed ones stay unread.
+          contextTransferStatuses: ["pending"],
+        },
       )
       .pipe(
         Effect.map((records): OrchestrationV2ThreadProjection => ({
@@ -2068,21 +2076,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) =>
     Effect.gen(function* () {
-      const projection = yield* projectionStore
-        .getThreadRecords(
-          command.parentThreadId,
-          ["subagents", "runs", "messages", "nodes", "attempts", "turnItems"],
-          { turnItemTypes: [], messageRoles: ["user"] },
-        )
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new OrchestratorProjectionError({
-                threadId: command.parentThreadId,
-                cause,
-              }),
-          ),
-        );
+      // A dispatcher thread holds thousands of tasks, each with its full prompt; read only this one.
+      const projection = yield* loadProjectionForCommand(command, ["subagents"], {
+        subagentIds: [command.taskId],
+      });
       const task = projection.subagents.find(
         (candidate) => candidate.id === command.taskId && candidate.origin === "app_owned",
       );
@@ -2099,6 +2096,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : "disposed";
       const now = yield* DateTime.now;
       const emitEvent = emit(events, command);
+      const {
+        runs: [parentRun],
+      } = yield* loadProjectionForCommand(command, ["runs"], {
+        runIds: task.runId === null ? [] : [task.runId],
+      });
       // task_status and t3_thread_read use distinct command IDs, so two
       // valid observations can race after their read preflight. Re-emit the
       // existing task row so the second dispatch is a successful idempotent
@@ -2142,10 +2144,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: updatedTask,
       });
 
-      const parentRun =
-        task.runId === null
-          ? undefined
-          : projection.runs.find((candidate) => candidate.id === task.runId);
       const cohort = parentRun?.delegatedCompletion;
       const delivery = cohort?.delivery;
       if (
@@ -2160,8 +2158,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
 
+      const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+        messageRoles: ["user"],
+        messageIds: [delivery.messageId],
+      });
+      const deliveryRunId = completionDeliveryMessage({ messages }, delivery)?.runId ?? null;
+      const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        runIds: deliveryRunId === null ? [] : [deliveryRunId],
+      });
+      const deliveryProjection = { messages, runs };
       const remainingTaskIds = delivery.taskIds.filter((taskId) => taskId !== task.id);
-      const deliveryRun = completionDeliveryRun(projection, delivery);
+      const deliveryRun = completionDeliveryRun(deliveryProjection, delivery);
       const clearDelivery =
         remainingTaskIds.length === 0 &&
         (deliveryRun === undefined || deliveryRun.status === "queued");
@@ -2189,16 +2196,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       if (deliveryRun?.status === "queued") {
         if (remainingTaskIds.length === 0) {
+          const rootNodeFilter = {
+            nodeIds: deliveryRun.rootNodeId === null ? [] : [deliveryRun.rootNodeId],
+          };
           yield* emitQueuedRunCancellation({
             command,
             events,
-            projection,
+            // Attempts have no id filter; a wake that never started has no attempt to cancel.
+            projection:
+              deliveryRun.activeAttemptId === null
+                ? {
+                    attempts: [],
+                    ...(yield* loadProjectionForCommand(command, ["nodes"], rootNodeFilter)),
+                  }
+                : yield* loadProjectionForCommand(command, ["nodes", "attempts"], rootNodeFilter),
             run: deliveryRun,
             now,
           });
           return;
         }
-        const message = completionDeliveryMessage(projection, delivery);
+        const message = completionDeliveryMessage(deliveryProjection, delivery);
         if (message !== undefined) {
           yield* emitEvent({
             type: "message.updated",
@@ -8030,7 +8047,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             "runtimeRequests",
             "subagents",
           ],
-          { turnItemTypes: ["user_message"], messageRoles: ["user"] },
+          // Steering reads root and live nodes only.
+          { turnItemTypes: ["user_message"], messageRoles: ["user"], omitSettledLeafNodes: true },
         )
         .pipe(
           Effect.mapError(() => new OrchestratorProjectionError({ threadId: command.threadId })),
@@ -9492,6 +9510,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             "reasoning",
           ],
           turnItemStatuses: ["pending", "running", "waiting"],
+          // Stop reads root nodes and ends open ones; a settled leaf has nothing left to end.
+          omitSettledLeafNodes: true,
         },
       );
       const run = projection.runs.find((candidate) => candidate.id === command.runId);
@@ -10925,11 +10945,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     });
 
+  // The acceptance touches one wake, its parent run and that run's tasks; the bulk of a long
+  // dispatcher thread stays unread. The reads are separate statements, not one transaction:
+  // writers to the parent's runs and subagents hold the thread dispatch lock this command
+  // already runs under.
+  const readNotificationAcceptance = (
+    threadId: ThreadId,
+    messageId: OrchestrationV2ConversationMessage["id"],
+  ) =>
+    Effect.gen(function* () {
+      const { thread } = yield* projectionStore.getThreadRecords(threadId, []);
+      const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+        messageIds: [messageId],
+        messageRoles: ["user"],
+      });
+      const message = messages.find((row) => row.id === messageId);
+      if (message?.delegatedCompletion === undefined) {
+        return { thread, runs: [], messages: [], subagents: [] };
+      }
+      const ownership = message.delegatedCompletion;
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runIds: [ownership.parentRunId],
+      });
+      const parentRun = runs.find((run) => run.id === ownership.parentRunId);
+      if (parentRun === undefined) {
+        return { thread, runs: [], messages: [message], subagents: [] };
+      }
+      const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
+        subagentRunIds: [parentRun.id],
+      });
+      return { thread, runs: [parentRun], messages: [message], subagents };
+    }).pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+
   const dispatchNotificationAccepted = Effect.fn("orchestrationV2.notificationAccepted")(function* (
     command: Extract<OrchestrationV2Command, { type: "notification.delivery.accept" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
-    const projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+    const projection = yield* readNotificationAcceptance(command.threadId, command.messageId);
     const message = projection.messages.find((row) => row.id === command.messageId);
     const ownership = message?.delegatedCompletion;
     const parentRun = projection.runs.find((run) => run.id === ownership?.parentRunId);
