@@ -219,6 +219,52 @@ export interface ProviderBatchedChangeRequestPage {
   readonly truncated: boolean;
 }
 
+/** A check as the change request's checks name it; the host finds its log or run from the URL. */
+export interface ProviderCheckReference {
+  readonly name: string;
+  readonly url: string | null;
+}
+
+export interface ProviderCheckLog {
+  readonly name: string;
+  readonly url: string | null;
+  /** Null when the host holds no log for this check; `detail` says why. */
+  readonly log: string | null;
+  readonly truncated: boolean;
+  readonly detail: string | null;
+}
+
+export interface ProviderCheckRerun {
+  readonly name: string;
+  readonly rerun: boolean;
+  readonly detail: string | null;
+}
+
+/** The job id of a GitHub Actions check run, from its run link or its job link. */
+export function gitHubActionsJobId(url: string | null): string | null {
+  if (url === null) return null;
+  return (
+    /\/runs\/\d+\/jobs?\/(\d+)(?:[/?#]|$)/.exec(url)?.[1] ??
+    /^https:\/\/[^/]+\/[^/]+\/[^/]+\/runs\/(\d+)(?:[/?#]|$)/.exec(url)?.[1] ??
+    null
+  );
+}
+
+/** Keeps one minified or progress-bar line from filling the agent's context. */
+const LOG_TAIL_MAX_CHARS = 32_000;
+
+/** The last `lines` lines of a log, where a failure usually is. */
+export function tailLogLines(
+  text: string,
+  lines: number,
+): { readonly log: string; readonly truncated: boolean } {
+  const all = text.replace(/\n$/, "").split("\n");
+  const log = all.slice(-lines).join("\n");
+  return log.length > LOG_TAIL_MAX_CHARS
+    ? { log: log.slice(-LOG_TAIL_MAX_CHARS), truncated: true }
+    : { log, truncated: all.length > lines };
+}
+
 /** The line counts for one change request, which a listing may leave for a second read. */
 export interface ProviderChangeRequestStat {
   readonly repository: string;
@@ -596,6 +642,8 @@ export interface PullRequestProviderApi {
       readonly action: PullRequestAction;
       readonly stackNumber?: number;
       readonly expectedStackHeads?: ReadonlyArray<PullRequestStackHead>;
+      /** Hosts that can pin a merge to a head commit do; the caller has already checked it. */
+      readonly expectedHeadSha?: string;
       /** Apply `mergeMessageRewrite` to the merge message; never sent to a host without one. */
       readonly removeAgentCreditsOnMerge?: boolean;
       /** Meaningful for `merge` and `enable-auto-merge`; absent takes the host's own default. */
@@ -604,6 +652,19 @@ export interface PullRequestProviderApi {
       readonly updateMethod?: PullRequestUpdateMethod;
     },
   ) => Effect.Effect<void, PullRequestProviderError>;
+
+  /** Tails of the named checks' logs. A check the host holds no log for gets a `detail`. */
+  readonly getCheckLogs?: (
+    input: ProviderRepositoryRef & {
+      readonly checks: ReadonlyArray<ProviderCheckReference>;
+      readonly tailLines: number;
+    },
+  ) => Effect.Effect<ReadonlyArray<ProviderCheckLog>, PullRequestProviderError>;
+
+  /** Re-runs the named checks' jobs. A check the host cannot re-run gets a `detail`. */
+  readonly rerunChecks?: (
+    input: ProviderRepositoryRef & { readonly checks: ReadonlyArray<ProviderCheckReference> },
+  ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestProviderError>;
 
   /**
    * Rewrites the change request's own words. Only called when `capabilities.edit.changeRequest`
