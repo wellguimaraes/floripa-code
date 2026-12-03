@@ -1039,6 +1039,8 @@ export function RightPanelTypeRail(
 ) {
   const counts = new Map<RightPanelSurfaceType, number>();
   for (const surface of props.surfaces) {
+    // All PRs lists the pull requests rather than being one, so it adds nothing to the count.
+    if (surface.kind === "pull-requests") continue;
     const type = rightPanelSurfaceType(surface.kind);
     counts.set(type, (counts.get(type) ?? 0) + 1);
   }
