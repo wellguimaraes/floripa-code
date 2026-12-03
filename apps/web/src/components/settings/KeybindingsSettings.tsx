@@ -53,10 +53,28 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxTrigger,
+} from "../ui/combobox";
+import {
+  Select,
+  SelectButton,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../ui/select";
 import { Toggle } from "../ui/toggle";
 import { toastManager } from "../ui/toast";
 import {
+  activeShortcutsByCommand,
+  type ActiveCommandShortcut,
   buildKeybindingRows,
   buildKeybindingCommandOptions,
   buildWhenVariableOptions,
@@ -1142,6 +1160,7 @@ type NewKeybindingDraft = ReturnType<typeof useNewKeybindingDraft>;
 
 interface NewKeybindingProps {
   commandOptions: ReadonlyArray<KeybindingCommandOption>;
+  activeShortcuts: ReadonlyMap<KeybindingCommand, ReadonlyArray<ActiveCommandShortcut>>;
   allRows: ReadonlyArray<KeybindingRow>;
   variables: ReadonlyArray<WhenVariableOption>;
   isSaving: boolean;
@@ -1149,31 +1168,66 @@ interface NewKeybindingProps {
   onCancel: () => void;
 }
 
+/** Searchable command picker that shows the shortcuts each command already answers to. */
 function NewKeybindingCommandSelect({
   draft,
   commandOptions,
+  activeShortcuts,
   className,
 }: {
   draft: NewKeybindingDraft;
   commandOptions: ReadonlyArray<KeybindingCommandOption>;
+  activeShortcuts: ReadonlyMap<KeybindingCommand, ReadonlyArray<ActiveCommandShortcut>>;
   className?: string | undefined;
 }) {
   return (
-    <Select
-      value={draft.commandDraft}
-      onValueChange={(value) => draft.setCommandDraft(value as KeybindingCommand)}
+    <Combobox
+      items={commandOptions}
+      defaultOpen
+      itemToStringLabel={(command) => commandLabel(command)}
+      filter={(command, query) =>
+        `${command} ${commandLabel(command)}`.toLowerCase().includes(query.trim().toLowerCase())
+      }
+      autoHighlight
+      value={draft.commandDraft || null}
+      onValueChange={(value) => value && draft.setCommandDraft(value)}
     >
-      <SelectTrigger size="sm" className={className}>
-        <SelectValue placeholder="Command" />
-      </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false} matchTriggerWidth={false} className="max-h-72">
-        {commandOptions.map((command) => (
-          <SelectItem key={command} value={command} className="w-full">
-            <span className="truncate">{commandLabel(command)}</span>
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+      <ComboboxTrigger
+        aria-label="Command"
+        render={<SelectButton size="sm" />}
+        className={className}
+      >
+        {draft.commandDraft ? commandLabel(draft.commandDraft) : "Command"}
+      </ComboboxTrigger>
+      <ComboboxPopup aria-label="Command" className="w-96">
+        <ComboboxSearchInput autoFocus placeholder="Search" aria-label="Search" />
+        <ComboboxEmpty>No results found.</ComboboxEmpty>
+        <ComboboxList>
+          {(command: KeybindingCommandOption) => {
+            const shortcuts = activeShortcuts.get(command);
+            return (
+              <ComboboxItem key={command} value={command}>
+                <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                  <span>{commandLabel(command)}</span>
+                  {shortcuts ? (
+                    <span className="flex shrink-0 flex-col items-end gap-1">
+                      {shortcuts.map((shortcut) => (
+                        <Kbd
+                          key={`${shortcut.label}:${shortcut.when}`}
+                          title={shortcut.when || undefined}
+                        >
+                          {shortcut.label}
+                        </Kbd>
+                      ))}
+                    </span>
+                  ) : null}
+                </div>
+              </ComboboxItem>
+            );
+          }}
+        </ComboboxList>
+      </ComboboxPopup>
+    </Combobox>
   );
 }
 
@@ -1253,7 +1307,7 @@ function NewKeybindingCancelIcon({
 
 /** Add-binding form shaped like the binding rows below it. */
 function NewKeybindingSettingsRow(props: NewKeybindingProps) {
-  const { commandOptions, allRows, variables, isSaving, onSave, onCancel } = props;
+  const { commandOptions, activeShortcuts, allRows, variables, isSaving, onSave, onCancel } = props;
   const draft = useNewKeybindingDraft({ allRows, onSave });
 
   return (
@@ -1271,6 +1325,7 @@ function NewKeybindingSettingsRow(props: NewKeybindingProps) {
           <NewKeybindingCommandSelect
             draft={draft}
             commandOptions={commandOptions}
+            activeShortcuts={activeShortcuts}
             className="w-56"
           />
           <KeybindingConflictWarning labels={draft.conflictLabels} />
@@ -1389,6 +1444,7 @@ export function KeybindingsSettingsPanel() {
     if (searchTargetId.startsWith("keybinding-")) setQuery("");
   }
   const commandOptions = useMemo(() => buildKeybindingCommandOptions(keybindings), [keybindings]);
+  const activeShortcuts = useMemo(() => activeShortcutsByCommand(keybindings), [keybindings]);
   const whenVariables = useMemo(() => buildWhenVariableOptions(), []);
 
   useEffect(() => {
@@ -1598,6 +1654,7 @@ export function KeybindingsSettingsPanel() {
           <SettingsGroup>
             <NewKeybindingSettingsRow
               commandOptions={commandOptions}
+              activeShortcuts={activeShortcuts}
               allRows={rows}
               variables={whenVariables}
               isSaving={savingCommand !== null}
