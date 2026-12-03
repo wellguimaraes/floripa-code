@@ -1094,6 +1094,30 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.notInclude(taskPlan, "orchestration_v2_projection_subagents_thread_idx");
     }),
   );
+  it.effect("shell thread rows read runs and item counts through indexes and counters", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = yield* addRolledBackRecoveryCandidate("shell-plan");
+      const { statements, tracer } = traceSqlStatements();
+      const snapshot = yield* store.getShellSnapshot().pipe(Effect.withTracer(tracer));
+      assert.isTrue(snapshot.threads.some((thread) => thread.id === threadId));
+      const rowsQuery = statements.find((statement) =>
+        statement.includes("AS terminal_failure_payload_json"),
+      );
+      assert.isDefined(rowsQuery);
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${rowsQuery}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(plan, "orchestration_v2_projection_runs_last_executed_idx");
+      assert.include(plan, "orchestration_v2_projection_runs_thread_status_idx");
+      // Item counts come from the counter table, never from a walk over the thread's items.
+      assert.notMatch(plan, /orchestration_v2_projection_turn_items\b[^_]*(?:COVERING INDEX|SCAN)/);
+      assert.include(plan, "SEARCH counts USING PRIMARY KEY (thread_id=?)");
+    }),
+  );
   it.effect("status and run filtered turn-item reads seek an index, not the whole thread", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;

@@ -80,10 +80,11 @@ sessions. The orchestrator still validates the current thread before applying se
 Command decisions and MCP calls read a thread through `ProjectionStore.getThreadRecords` filters
 that keep the read bounded on long threads: `omitSettledLeafNodes`, `contextTransferStatuses`,
 `runStatuses`, and id lists for runs, subagents, nodes and messages. Several of these reads are
-partial or expression indexes (migrations 066 to 069) that only apply while the query spells the
+partial or expression indexes (migrations 066 to 070) that only apply while the query spells the
 same predicate; the tests in `ProjectionStore.test.ts` assert the query plans. A message's first
 item ordinal is read through an index on `$.messageId` (migration 068), and is skipped when the
-loaded items already hold every user item.
+loaded items already hold every user item. Shell thread rows read item counts from a per-run
+counter table that triggers keep exact (migration 071) instead of walking a thread's items.
 
 Read receipts use `ProjectionStore.getThread` to load only canonical thread metadata. A visit
 advances `lastVisitedAt` monotonically without changing `updatedAt` or decoding history. Shell
