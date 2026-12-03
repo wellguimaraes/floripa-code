@@ -46,6 +46,8 @@ describe("V2 preview upgrade", () => {
         [63, "WebhookDedupe"],
         [64, "ScheduledTaskThreadMode"],
         [65, "ThreadMessageSearch"],
+        [66, "CommandReadIndexes"],
+        [67, "TurnItemTypeStatusIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -134,6 +136,8 @@ describe("V2 preview upgrade", () => {
         [63, "WebhookDedupe"],
         [64, "ScheduledTaskThreadMode"],
         [65, "ThreadMessageSearch"],
+        [66, "CommandReadIndexes"],
+        [67, "TurnItemTypeStatusIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
