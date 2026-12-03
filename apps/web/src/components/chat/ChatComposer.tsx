@@ -318,6 +318,8 @@ import {
   buildExpandedImagePreview,
   type ExpandedImagePreview,
 } from "./ExpandedImagePreview";
+import type { EditedImage } from "./ImageAnnotationOverlay";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
   SnapShotAttachmentDetails,
@@ -1860,12 +1862,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const openPrLink = useOpenPrLink(routeThreadRef);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
+  /** Stores a drawn-on image under the same draft id; null when it could not be stored. */
+  const saveComposerImageEdit = useStableCallback(
+    async (imageId: string, file: File): Promise<EditedImage | null> => {
+      if (questionAttachmentTarget && activePendingIsResponding) return null;
+      const prepared = await prepareImageForAttachment(
+        file,
+        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+      ).catch(() => null);
+      if (!prepared?.ok) return null;
+      // The edited bytes replace the old ones under the same id, so its finished upload is stale.
+      releaseAttachmentUpload(imageId);
+      const draftStore = useComposerDraftStore.getState();
+      if (!draftStore.replaceImageFile(attachmentDraftTarget, imageId, prepared.file)) return null;
+      const stored = draftStore
+        .getComposerDraft(attachmentDraftTarget)
+        ?.images.find((image) => image.id === imageId);
+      return stored ? { src: stored.previewUrl, file: stored.file } : null;
+    },
+  );
   const composerContextActions = useMemo(
     () => ({
       environmentId,
       cwd: gitCwd,
       expandImage: (imageId: string) => {
-        const preview = buildExpandedImagePreview(composerImages, imageId);
+        const preview = buildExpandedImagePreview(composerImages, imageId, saveComposerImageEdit);
         if (preview) onExpandImage(preview);
       },
       openFile: setPreviewFileId,
@@ -1908,6 +1929,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onExpandImage,
       openPrLink,
       routeThreadRef,
+      saveComposerImageEdit,
     ],
   );
   const composerContextRecords = useMemo(
@@ -5405,7 +5427,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             aria-label={`Preview ${image.name}`}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
-              const preview = buildExpandedImagePreview(composerImages, image.id);
+              const preview = buildExpandedImagePreview(
+                composerImages,
+                image.id,
+                saveComposerImageEdit,
+              );
               if (preview) onExpandImage(preview);
             }}
           >
@@ -7235,6 +7261,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                   const preview = buildExpandedImagePreview(
                                     composerImages,
                                     image.id,
+                                    saveComposerImageEdit,
                                   );
                                   if (!preview) return;
                                   onExpandImage(preview);
