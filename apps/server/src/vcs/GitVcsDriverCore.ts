@@ -2569,8 +2569,55 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"] = Effect.fn(
     "pullCurrentBranch",
   )(function* (cwd) {
-    const details = yield* statusDetails(cwd);
-    const refName = details.branch;
+    // Pull needs only the branch and its upstream, not a working-tree scan.
+    const [refName, currentUpstreamRef] = yield* Effect.all(
+      [
+        executeGit(
+          "GitVcsDriver.pullCurrentBranch.branch",
+          cwd,
+          ["symbolic-ref", "--quiet", "--short", "HEAD"],
+          { allowNonZeroExit: true },
+        ).pipe(
+          Effect.map((result) =>
+            result.exitCode === 0 && result.stdout.trim().length > 0 ? result.stdout.trim() : null,
+          ),
+        ),
+        // `--abbrev-ref` prints `remotes/origin/<name>` when a local `origin/<name>` branch exists.
+        runGitStdout(
+          "GitVcsDriver.pullCurrentBranch.upstream",
+          cwd,
+          ["rev-parse", "--symbolic-full-name", "@{upstream}"],
+          true,
+        ).pipe(
+          Effect.map((stdout) => {
+            const value = stdout.trim().replace(/^refs\/(?:remotes|heads)\//, "");
+            return value.length === 0 || value === "@{upstream}" ? null : value;
+          }),
+        ),
+      ],
+      { concurrency: 2 },
+    );
+    let upstreamRef = currentUpstreamRef;
+    // `@{upstream}` needs the tracking ref, which an unborn branch's first pull has not fetched.
+    if (upstreamRef === null && refName) {
+      const head = yield* executeGit(
+        "GitVcsDriver.pullCurrentBranch.head",
+        cwd,
+        ["rev-parse", "--verify", "--quiet", "HEAD"],
+        { allowNonZeroExit: true },
+      );
+      if (head.exitCode !== 0) {
+        const [configuredRemote, mergeRef] = yield* Effect.all([
+          readConfigValue(cwd, `branch.${refName}.remote`),
+          readConfigValue(cwd, `branch.${refName}.merge`),
+        ]);
+        const mergeBranch = mergeRef?.replace(/^refs\/heads\//, "");
+        if (configuredRemote && mergeBranch) {
+          upstreamRef =
+            configuredRemote === "." ? mergeBranch : `${configuredRemote}/${mergeBranch}`;
+        }
+      }
+    }
     if (!refName) {
       return yield* new GitCommandError({
         ...gitCommandContext({
@@ -2581,7 +2628,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: "Cannot pull from detached HEAD.",
       });
     }
-    if (!details.hasUpstream) {
+    if (upstreamRef === null) {
       return yield* new GitCommandError({
         ...gitCommandContext({
           operation: "GitVcsDriver.pullCurrentBranch",
@@ -2612,11 +2659,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       true,
     ).pipe(Effect.map((stdout) => stdout.trim()));
 
-    const refreshed = yield* statusDetails(cwd);
     return {
       status: beforeSha.length > 0 && beforeSha === afterSha ? "skipped_up_to_date" : "pulled",
       refName,
-      upstreamRef: refreshed.upstreamRef,
+      upstreamRef,
     };
   });
 

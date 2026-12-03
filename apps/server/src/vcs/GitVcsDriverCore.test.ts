@@ -152,6 +152,20 @@ const initRepoWithCommit = (
     return { initialBranch };
   });
 
+// Builds a driver that records the arguments of every Git command it spawns.
+const withRecordedGitArgs = Effect.fn("withRecordedGitArgs")(function* () {
+  const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const spawned: Array<ReadonlyArray<string>> = [];
+  const recording = ChildProcessSpawner.make((command) => {
+    if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
+    return delegate.spawn(command);
+  });
+  const driver = yield* makeGitVcsDriverCore().pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recording),
+  );
+  return { driver, spawned };
+});
+
 it.effect("bounds Git bursts across drivers without timing out queued commands", () =>
   Effect.gen(function* () {
     const gate = yield* Deferred.make<void>();
@@ -540,8 +554,53 @@ describe("pull output beyond the output cap", () => {
     yield* git(updater, ["add", "remote.txt"]);
     yield* git(updater, ["commit", "-m", "remote commit"]);
     yield* git(updater, ["push", "origin", initialBranch]);
-    return { cwd, remoteHead: yield* git(updater, ["rev-parse", "HEAD"]) };
+    return { cwd, remote, initialBranch, remoteHead: yield* git(updater, ["rev-parse", "HEAD"]) };
   });
+
+  it.effect("does not scan the working tree to pull", () =>
+    Effect.gen(function* () {
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      const { driver, spawned } = yield* withRecordedGitArgs();
+
+      const result = yield* driver.pullCurrentBranch(cwd);
+
+      assert.deepEqual(result, {
+        status: "pulled",
+        refName: initialBranch,
+        upstreamRef: `origin/${initialBranch}`,
+      });
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+      // The status broadcast after a pull re-reads the working tree for the UI.
+      assert.deepEqual(
+        spawned.filter((args) => args.includes("status") || args.includes("--numstat")),
+        [],
+      );
+    }).pipe(
+      Effect.provide(layerTest),
+      Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer))),
+    ),
+  );
+
+  it.effect("pulls into an unborn branch that tracks an unfetched upstream", () =>
+    Effect.gen(function* () {
+      const { remote, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      const cwd = yield* makeTmpDir();
+      yield* git(cwd, ["init", "--initial-branch", initialBranch]);
+      yield* git(cwd, ["remote", "add", "origin", remote]);
+      yield* git(cwd, ["config", `branch.${initialBranch}.remote`, "origin"]);
+      yield* git(cwd, ["config", `branch.${initialBranch}.merge`, `refs/heads/${initialBranch}`]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+
+      const result = yield* driver.pullCurrentBranch(cwd);
+
+      assert.deepEqual(result, {
+        status: "pulled",
+        refName: initialBranch,
+        upstreamRef: `origin/${initialBranch}`,
+      });
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+    }).pipe(Effect.provide(layerTest)),
+  );
 
   it.effect.each(["stdout", "stderr"] as const)(
     "reports a fast-forward whose %s passes the cap as pulled",
@@ -908,19 +967,6 @@ it.effect("backs off and logs failed fetch attempts across linked worktrees", ()
     }),
   ).pipe(Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
 );
-
-const withRecordedGitArgs = Effect.fn("withRecordedGitArgs")(function* () {
-  const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const spawned: Array<ReadonlyArray<string>> = [];
-  const recording = ChildProcessSpawner.make((command) => {
-    if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
-    return delegate.spawn(command);
-  });
-  const driver = yield* makeGitVcsDriverCore().pipe(
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recording),
-  );
-  return { driver, spawned };
-});
 
 it.effect("a remote status poll reads the upstream and remote names once", () =>
   Effect.gen(function* () {
