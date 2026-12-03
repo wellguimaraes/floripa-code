@@ -484,6 +484,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.mark-unread":
     case "thread.metadata.update":
     case "thread.project.adopt-folder":
+    case "thread.workspace.move":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
@@ -3646,6 +3647,121 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: { ...thread, projectId: command.projectId, worktreePath: null, updatedAt: now },
     });
   });
+
+  /**
+   * Points an idle thread at another project or folder. Its live provider sessions detach
+   * because they run in the old folder; the next turn opens a session in the new one.
+   * Also used with an unchanged workspace after a project folder is repaired, only to detach.
+   */
+  const dispatchThreadWorkspaceMove = Effect.fn("orchestrationV2.dispatch.threadWorkspaceMove")(
+    function* (
+      command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.workspace.move" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    ) {
+      const reject = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      const records = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
+      const thread = records.thread;
+      if (thread.deletedAt !== null) {
+        return yield* reject(`Thread ${command.threadId} is deleted.`);
+      }
+      if (
+        thread.projectId !== command.expectedProjectId ||
+        thread.worktreePath !== command.expectedWorktreePath
+      ) {
+        return yield* reject("The thread's workspace changed. Try again.");
+      }
+      if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
+        return yield* reject(
+          "Only active threads outside a subagent session can change workspace.",
+        );
+      }
+      if (threadHasUnfinishedWork(records)) {
+        return yield* reject("Finish or stop the thread's current work before moving it.");
+      }
+      // A finished run's turn-end capture still reads the thread's folders.
+      if (
+        yield* effectOutbox
+          .hasUnsettledCheckpointCapture(command.threadId)
+          .pipe(mapDispatchError(command))
+      ) {
+        return yield* reject(
+          "This thread is still saving a checkpoint. Try again after it finishes.",
+        );
+      }
+      const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
+      if (
+        Option.isNone(target) ||
+        target.value.deletedAt !== null ||
+        target.value.archivedAt != null
+      ) {
+        return yield* reject("The destination project is unavailable.");
+      }
+      const cwd = command.worktreePath ?? target.value.workspaceRoot;
+      const isDirectory = yield* fileSystem.stat(cwd).pipe(
+        Effect.map((stat) => stat.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      );
+      if (!isDirectory) {
+        return yield* reject(`The destination directory is unavailable: ${cwd}`);
+      }
+      const workspaceChanged =
+        command.projectId !== thread.projectId || command.worktreePath !== thread.worktreePath;
+      const now = yield* DateTime.now;
+      const emitEvent = emit(events, command);
+      yield* emitEvent({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...thread,
+          projectId: command.projectId,
+          worktreePath: command.worktreePath,
+          ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
+        },
+      });
+      const providerContext = yield* projectionStore
+        .getThreadProviderContext(command.threadId)
+        .pipe(mapDispatchError(command));
+      const reason = "Workspace changed.";
+      for (const session of providerContext.providerSessions) {
+        if (session.status === "stopped" || session.status === "error") continue;
+        yield* emitEvent({
+          type: "provider-session.detached",
+          threadId: command.threadId,
+          driver: session.driver,
+          providerInstanceId: session.providerInstanceId,
+          occurredAt: now,
+          payload: { providerSessionId: session.id, detachedAt: now, reason },
+        });
+        yield* Ref.update(effects, (existing) => [
+          ...existing,
+          {
+            id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
+            commandId: command.commandId,
+            threadId: command.threadId,
+            request: {
+              type: "provider-session.detach",
+              providerSessionId: session.id,
+              detail: reason,
+            },
+          } satisfies PendingOrchestrationEffectV2,
+        ]);
+      }
+    },
+  );
 
   const dispatchProviderSessionDetach = Effect.fn("orchestrationV2.dispatch.providerSessionDetach")(
     function* (
@@ -11006,6 +11122,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.project.adopt-folder":
         yield* dispatchThreadProjectAdoptFolder(command, events);
+        break;
+      case "thread.workspace.move":
+        yield* dispatchThreadWorkspaceMove(command, events, effects);
         break;
       case "message.dispatch": {
         // The provider owns a native subagent's conversation, so a sent

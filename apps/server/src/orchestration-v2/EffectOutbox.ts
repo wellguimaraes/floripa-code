@@ -225,6 +225,10 @@ export interface EffectOutboxV2Shape {
   readonly get: (
     effectId: string,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+  /** Whether a turn-end checkpoint capture for this thread is still queued or running. */
+  readonly hasUnsettledCheckpointCapture: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
@@ -438,6 +442,21 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               : rowToEffect(row).pipe(Effect.map(Option.some));
           }),
           Effect.mapError((cause) => new EffectOutboxError({ operation: "get", effectId, cause })),
+        ),
+      hasUnsettledCheckpointCapture: (threadId) =>
+        sql`
+          SELECT 1
+          FROM orchestration_v2_effect_outbox
+          WHERE thread_id = ${threadId}
+            AND status IN ('pending', 'running')
+            AND effect_type = 'checkpoint.capture'
+          LIMIT 1
+        `.pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(
+            (cause) =>
+              new EffectOutboxError({ operation: "has-unsettled-checkpoint-capture", cause }),
+          ),
         ),
       awaitAvailable: Queue.take(available),
       notifyAvailable,

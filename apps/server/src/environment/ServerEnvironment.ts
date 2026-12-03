@@ -271,6 +271,7 @@ export const make = Effect.gen(function* () {
       serverBrowser: true,
       freshContext: true,
       threadProjectFromScratch: true,
+      threadWorkspaceMoves: true,
       threadTags: true,
       projectOrganization: true,
     },
