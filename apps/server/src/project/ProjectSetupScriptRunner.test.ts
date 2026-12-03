@@ -109,6 +109,8 @@ it.effect("resolves setup scripts through the standalone project service", () =>
       FLORIPACODE_PROJECT_ROOT: "/repo",
       FLORIPACODE_WORKTREE_PATH: "/repo-worktree",
       COLORTERM: "",
+      // Setup scripts keep the default shell, not the interactive shell preference.
+      FLORIPACODE_TERMINAL_SHELL: "",
       NO_COLOR: "1",
       FORCE_COLOR: "0",
     });

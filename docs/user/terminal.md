@@ -1,4 +1,18 @@
-# Terminal history
+# Terminal
+
+## Choose a shell
+
+Set `FLORIPACODE_TERMINAL_SHELL` in the environment that launches the Floripa Code
+server to choose the executable used for new terminals. Use an executable name or
+its full path, without surrounding quotes or command-line arguments. An unset or
+blank value keeps the platform default. If the executable cannot be started,
+Floripa Code tries its usual fallback shells.
+
+This setting belongs to the machine hosting the server, including when you
+connect from another device. It does not change provider-run commands or the
+shell used by automatic project setup scripts.
+
+## Terminal history
 
 Each terminal keeps up to 5,000 lines and 8 MiB of scrollback on its environment
 server. Floripa Code removes the oldest output when either limit is reached. A long

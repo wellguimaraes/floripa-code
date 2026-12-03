@@ -388,6 +388,8 @@ export const make = Effect.gen(function* () {
       // as Vite+ wait for terminal replies that nobody can send at that point.
       // Keep TERM's 256-color support without advertising truecolor here.
       COLORTERM: "",
+      // Project scripts keep the default shell; the preference is for interactive terminals only.
+      FLORIPACODE_TERMINAL_SHELL: "",
     };
     const observe = input.observeCompletion;
     const completionToken = observe
