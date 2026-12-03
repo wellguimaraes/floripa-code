@@ -35,6 +35,7 @@ import {
 import LegacyThreadSidebar from "./LegacySidebar";
 import { useThreadVisitedMigration } from "../hooks/useThreadVisitedMigration";
 import ThreadSidebar from "./Sidebar";
+import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import { SettingsSidebarNav } from "./settings/SettingsSidebarNav";
 import { WorldHost } from "./world/WorldHost";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
@@ -357,10 +358,10 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
               <SidebarChromeHeader isElectron={isElectron} />
               <SettingsSidebarNav pathname={pathname} />
             </>
-          ) : legacySidebarEnabled ? (
-            <LegacyThreadSidebar />
           ) : (
-            <ThreadSidebar />
+            <SidebarFolderDrop>
+              {legacySidebarEnabled ? <LegacyThreadSidebar /> : <ThreadSidebar />}
+            </SidebarFolderDrop>
           )}
           {worldShown ? null : <SidebarRail onDoubleClick={resetSidebarWidth} />}
         </Sidebar>

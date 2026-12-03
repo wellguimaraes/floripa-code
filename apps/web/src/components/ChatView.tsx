@@ -34,7 +34,7 @@ import {
   latestExecutedRun,
   latestRootProviderFailure,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
+import type { PreviewSessionSnapshot, UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import {
   collectProviderUsageLimits,
   hasProviderUsageLimits,
@@ -4811,12 +4811,13 @@ export default function ChatView(props: ChatViewProps) {
     AuthPreviewOperateScope,
   );
   const createBrowserSurface = useCallback(
-    (profileId?: string) => {
+    (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
       if (!activeThreadRef || !canOperatePreview) return;
       void addBrowserSurface({
         threadRef: activeThreadRef,
         openPreview,
         ...(profileId === undefined ? {} : { profileId }),
+        ...(duplicateFrom === undefined ? {} : { duplicateFrom }),
       }).then((result) => {
         if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
         const error = squashAtomCommandFailure(result);
@@ -4832,6 +4833,14 @@ export default function ChatView(props: ChatViewProps) {
       });
     },
     [activeThreadRef, canOperatePreview, openPreview],
+  );
+  const duplicateBrowserSurface = useCallback(
+    (surface: RightPanelSurface) => {
+      if (surface.kind !== "preview" || !surface.resourceId) return;
+      const snapshot = activePreviewState.sessions[surface.resourceId];
+      if (snapshot) createBrowserSurface(undefined, snapshot);
+    },
+    [activePreviewState.sessions, createBrowserSurface],
   );
   const addDiffSurface = useCallback(() => {
     if (!activeThreadRef || !isServerThread || !isGitRepo) return;
@@ -11963,6 +11972,7 @@ export default function ChatView(props: ChatViewProps) {
             onCopyFilePath={copyRightPanelFilePath}
             onAddBrowser={() => createBrowserSurface()}
             onAddBrowserInProfile={createBrowserSurface}
+            onDuplicateBrowser={duplicateBrowserSurface}
             onAddTerminal={addTerminalSurface}
             onAddDiff={addDiffSurface}
             onAddFiles={addFilesSurface}
@@ -12036,6 +12046,7 @@ export default function ChatView(props: ChatViewProps) {
               onCopyFilePath={copyRightPanelFilePath}
               onAddBrowser={() => createBrowserSurface()}
               onAddBrowserInProfile={createBrowserSurface}
+              onDuplicateBrowser={duplicateBrowserSurface}
               onAddTerminal={addTerminalSurface}
               onAddDiff={addDiffSurface}
               onAddFiles={addFilesSurface}

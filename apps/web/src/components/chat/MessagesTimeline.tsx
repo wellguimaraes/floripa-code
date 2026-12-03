@@ -1,3 +1,5 @@
+import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { useNativeFileDrag } from "../../useNativeFileDrag";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { PendingApproval as ThreadPendingApproval } from "../../session-logic";
 import type { ProviderApprovalDecision, RuntimeRequestId } from "@t3tools/contracts";
@@ -5102,11 +5104,15 @@ function UserMessageMentionChip(props: {
   copyMarkdown: string;
 }) {
   const ctx = use(UserMessageChipCtx);
+  const nativeDrag = useNativeFileDrag(ctx.activeThreadEnvironmentId, () =>
+    resolvePathLinkTarget(props.record.path, ctx.workspaceRoot ?? ""),
+  );
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <ContextChip
+            {...nativeDrag}
             kind="mention"
             render={<button type="button" />}
             aria-label={`Preview ${props.record.path}`}

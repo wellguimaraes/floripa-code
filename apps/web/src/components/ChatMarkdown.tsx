@@ -1,3 +1,4 @@
+import { useNativeFileDrag } from "../useNativeFileDrag";
 import { MarkdownFindContext, useFindRevealRef } from "./chat/markdownFindContext";
 import {
   buildFileLinkParentSuffixByPath,
@@ -1221,6 +1222,9 @@ interface MarkdownFileLinkProps {
   copyMarkdown: string;
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
+  environmentId: EnvironmentId | null;
+  /** Absolute host path a native file drag hands to Finder. */
+  dragPath: string;
   onOpen?: ((targetPath: string) => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenInPanel: (panelPath: string, line: number | undefined) => void;
   openInEditorMenuLabel: string;
@@ -1961,6 +1965,8 @@ const MarkdownFileLink = memo(function MarkdownFileLink({
   copyMarkdown,
   theme,
   threadRef,
+  environmentId,
+  dragPath,
   onOpen,
   onOpenInPanel,
   openInEditorMenuLabel,
@@ -1969,6 +1975,7 @@ const MarkdownFileLink = memo(function MarkdownFileLink({
   onReveal,
   revealLabel,
 }: MarkdownFileLinkProps) {
+  const nativeDrag = useNativeFileDrag(environmentId, () => dragPath);
   const handleOpenInEditor = useCallback(() => {
     if (!onOpen) {
       return;
@@ -2238,6 +2245,7 @@ const MarkdownFileLink = memo(function MarkdownFileLink({
         render={
           hasPrimaryAction ? (
             <ContextChip
+              {...nativeDrag}
               kind="mention"
               render={<a href={href} />}
               className={MARKDOWN_FILE_LINK_CLASS_NAME}
@@ -2261,6 +2269,7 @@ const MarkdownFileLink = memo(function MarkdownFileLink({
             </ContextChip>
           ) : (
             <ContextChip
+              {...nativeDrag}
               kind="mention"
               render={<button type="button" />}
               aria-label={`File options for ${label}`}
@@ -2301,6 +2310,8 @@ function areMarkdownFileLinkPropsEqual(
     previous.copyMarkdown === next.copyMarkdown &&
     previous.theme === next.theme &&
     previous.threadRef === next.threadRef &&
+    previous.environmentId === next.environmentId &&
+    previous.dragPath === next.dragPath &&
     previous.onOpen === next.onOpen &&
     previous.onOpenInPanel === next.onOpenInPanel &&
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
@@ -2684,6 +2695,8 @@ function useChatMarkdownState({
           copyMarkdown={copyMarkdown}
           theme={resolvedTheme}
           threadRef={threadRef}
+          environmentId={environmentId}
+          dragPath={resolvePathLinkTarget(fileLinkMeta.filePath, cwd ?? "")}
           {...(canUseShellActions ? { onOpen: openInPreferredEditor } : {})}
           onOpenInPanel={openFileInPanel}
           onOpenMedia={
@@ -2712,6 +2725,8 @@ function useChatMarkdownState({
     [
       canUseShellActions,
       canOperatePreview,
+      cwd,
+      environmentId,
       fileLinkParentSuffixByPath,
       openFileInPanel,
       openInPreferredEditor,
