@@ -1395,8 +1395,9 @@ export const make = Effect.gen(function* () {
       return null;
     }
 
+    // A repository without remotes cannot have a pull request.
     const lookupPr =
-      details.branch !== null
+      details.branch !== null && details.hasPrimaryRemote
         ? lookupStatusPr(
             cwd,
             {

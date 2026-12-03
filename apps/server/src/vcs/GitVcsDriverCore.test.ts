@@ -949,6 +949,31 @@ it.effect("a remote status poll reads the upstream and remote names once", () =>
   ),
 );
 
+it.effect("remote status of a repository without remotes skips remote lookups", () =>
+  Effect.gen(function* () {
+    const { driver, spawned } = yield* withRecordedGitArgs();
+    const cwd = yield* makeTmpDir();
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["checkout", "-b", "feature/local-only"]);
+
+    const status = yield* driver.statusDetailsRemote(cwd);
+
+    assert.isFalse(status.hasPrimaryRemote);
+    assert.deepStrictEqual(
+      spawned.filter((args) => /remote get-url|refs\/remotes/.test(args.join(" "))),
+      [],
+    );
+
+    const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+    yield* git(remote, ["init", "--bare"]);
+    yield* git(cwd, ["remote", "add", "origin", remote]);
+    assert.isTrue((yield* driver.statusDetailsRemote(cwd)).hasPrimaryRemote);
+  }).pipe(
+    Effect.provide(layerTest),
+    Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer))),
+  ),
+);
+
 it.effect.each([
   {
     name: "HTTPS credentials",
