@@ -74,6 +74,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
@@ -1049,8 +1050,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           visibleTurnItems: [],
           updatedAt: records.thread.updatedAt,
         })),
+        Effect.flatMap(holdRunAwaitingCapture),
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       );
+
+  // A run completes when its provider turn ends; its turn-end checkpoint capture follows on the
+  // thread's effect lane. Until that capture settles, commands decide as if the run were still
+  // `waiting`, so steers, queued turns, rollback and restore line up behind it. The capture
+  // repeats the run's update when it commits, and handleTerminalRun advances the thread then.
+  const awaitsCheckpointCapture = (run: OrchestrationV2Run) =>
+    run.status !== "completed" || run.checkpointId !== null
+      ? Effect.succeed(false)
+      : effectOutbox.get(`effect:checkpoint.capture:${run.id}`).pipe(
+          Effect.map(
+            Option.exists((effect) => effect.status === "pending" || effect.status === "running"),
+          ),
+          Effect.orElseSucceed(() => false),
+        );
+
+  const holdRunAwaitingCapture = (projection: OrchestrationV2ThreadProjection) =>
+    Effect.gen(function* () {
+      const latest = latestExecutedRun(projection.runs);
+      if (latest === null || !(yield* awaitsCheckpointCapture(latest))) return projection;
+      return {
+        ...projection,
+        runs: projection.runs.map((run) =>
+          run.id === latest.id ? { ...run, status: "waiting" as const, completedAt: null } : run,
+        ),
+      };
+    });
+
+  // The latest stable run is the one with a checkpoint. Waits out a just-completed run's capture
+  // so a fork or merge-back right after a turn starts from that turn.
+  const awaitLatestRunCapture = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+      const latest = latestExecutedRun(runs);
+      if (latest === null || !(yield* awaitsCheckpointCapture(latest))) return;
+      yield* effectOutbox.awaitSettled(`effect:checkpoint.capture:${latest.id}`);
+    }).pipe(Effect.ignore);
 
   const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
     projectionStore
@@ -11396,6 +11434,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchWithReceipt = (command: OrchestrationV2ServerCommand) =>
     Effect.gen(function* () {
+      // Outside the locks the capture's commit takes.
+      if (
+        (command.type === "thread.fork" || command.type === "thread.merge_back") &&
+        command.sourcePoint.type === "latest_stable"
+      ) {
+        yield* awaitLatestRunCapture(command.sourceThreadId);
+      }
       const dispatch = threadDispatch.withLock(
         commandThreadId(command),
         dispatchWithReceiptEffect(command),
@@ -11416,7 +11461,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : threadDispatch.withLock(parentThreadId, dispatch);
     });
 
+  // A completed run's capture repeats its update when it commits, and that update advances the
+  // thread. A capture that settles without committing, its retries spent, advances it instead.
+  const captureSettlements = yield* FiberSet.make<void>();
   const handleTerminalRun = (stored: OrchestrationV2StoredEvent) =>
+    Effect.gen(function* () {
+      if (stored.event.type !== "run.updated") return yield* advanceAfterTerminalRun(stored);
+      const runId = stored.event.payload.id;
+      if (!(yield* awaitsCheckpointCapture(stored.event.payload))) {
+        return yield* advanceAfterTerminalRun(stored);
+      }
+      yield* effectOutbox.awaitSettled(`effect:checkpoint.capture:${runId}`).pipe(
+        Effect.andThen(
+          commandReceipts.getByCommandId(
+            CommandId.make(`command:effect:checkpoint.capture:${runId}`),
+          ),
+        ),
+        Effect.flatMap((receipt) =>
+          Option.isSome(receipt) ? Effect.void : advanceAfterTerminalRun(stored),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to react to a settled V2 checkpoint capture", {
+            threadId: stored.event.threadId,
+            runId,
+            cause,
+          }),
+        ),
+        FiberSet.run(captureSettlements),
+      );
+    });
+
+  const advanceAfterTerminalRun = (stored: OrchestrationV2StoredEvent) =>
     Effect.gen(function* () {
       const threadId = stored.event.threadId;
       // finalize writes the parent thread and startNextQueuedRun writes this

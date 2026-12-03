@@ -381,7 +381,10 @@ const waitForIdle = Effect.fn("ProviderSwitchTest.waitForIdle")(function* (
     const projection = yield* orchestrator.getThreadProjection(targetThreadId);
     if (
       projection.runs.every(
-        (run) => !["queued", "starting", "running", "waiting"].includes(run.status),
+        (run) =>
+          !["queued", "starting", "running", "waiting"].includes(run.status) &&
+          // A run completes before its checkpoint capture, which still holds the next message back.
+          (run.status !== "completed" || run.checkpointId !== null),
       )
     ) {
       return projection;

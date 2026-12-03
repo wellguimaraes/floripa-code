@@ -302,7 +302,7 @@ it.effect.each(
           (event) =>
             event.type === "run.updated" &&
             event.payload.id === first.runId &&
-            event.payload.status === "waiting",
+            event.payload.status === "completed",
         );
         const projection = yield* orchestrator.getThreadProjection(threadId);
         const turn = projection.providerTurns[0]!;
@@ -665,7 +665,7 @@ it.effect("starts a steer that missed the turn on the saved next-turn selection"
             (event) =>
               event.type === "run.updated" &&
               event.payload.id === first.runId &&
-              event.payload.status === "waiting",
+              event.payload.status === "completed",
           ),
           Stream.take(1),
           Stream.runDrain,
@@ -688,6 +688,8 @@ it.effect("starts a steer that missed the turn on the saved next-turn selection"
           threadDisposition: "reusable",
         });
         yield* Fiber.join(settled);
+        // The run is completed, but the follow-up waits behind the turn-end capture on the lane.
+        assert.equal(started.length, 1);
         yield* worker.drain();
         yield* orchestrator.resumeQueuedRuns;
         yield* worker.drain();
