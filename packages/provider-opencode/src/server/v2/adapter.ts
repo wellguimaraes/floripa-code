@@ -130,6 +130,7 @@ const OpenCode2ProviderCapabilities = {
     // before it ends, so OpenCode's own `queue` delivery is never used.
     supportsQueuedMessages: true,
     terminalStatusQuality: "strong",
+    supportsNativeResume: true,
   },
   streaming: {
     streamsAssistantText: true,

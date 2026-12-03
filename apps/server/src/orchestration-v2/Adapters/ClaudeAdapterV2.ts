@@ -256,6 +256,7 @@ export const ClaudeProviderCapabilitiesV2 = {
     supportsSteeringByInterruptRestart: false,
     supportsQueuedMessages: true,
     terminalStatusQuality: "strong",
+    supportsNativeResume: true,
   },
   streaming: {
     streamsAssistantText: true,
