@@ -28,6 +28,7 @@ describe("projectScripts helpers", () => {
         runOnWorktreeCreate: false,
         waitForSetup: false,
         runOnSettle: false,
+        stopOnSettle: false,
         previewUrl: "http://localhost:5733",
         autoOpenPreview: true,
       }),
@@ -51,6 +52,7 @@ describe("projectScripts helpers", () => {
         runOnWorktreeCreate: false,
         waitForSetup: false,
         runOnSettle: false,
+        stopOnSettle: false,
         previewUrl: null,
         autoOpenPreview: false,
       }),
@@ -63,6 +65,25 @@ describe("projectScripts helpers", () => {
     });
   });
 
+  it("records stopOnSettle only when the action opts in", () => {
+    const input = {
+      name: "Dev",
+      command: "vp run dev",
+      icon: "play",
+      runOnWorktreeCreate: false,
+      waitForSetup: false,
+      runOnSettle: false,
+      previewUrl: null,
+      autoOpenPreview: false,
+    } as const;
+    expect(buildProjectScript("dev", { ...input, stopOnSettle: true })).toMatchObject({
+      stopOnSettle: true,
+    });
+    expect(buildProjectScript("dev", { ...input, stopOnSettle: false })).not.toHaveProperty(
+      "stopOnSettle",
+    );
+  });
+
   it("only records async: false for setup scripts that should block the agent", () => {
     const input = {
       name: "Setup",
@@ -71,6 +92,7 @@ describe("projectScripts helpers", () => {
       previewUrl: null,
       autoOpenPreview: false,
       runOnSettle: false,
+      stopOnSettle: false,
     } as const;
     expect(
       buildProjectScript("setup", { ...input, runOnWorktreeCreate: true, waitForSetup: true }),
@@ -168,6 +190,7 @@ describe("projectScripts helpers", () => {
       command: "true",
       icon: "play",
       waitForSetup: false,
+      stopOnSettle: false,
       previewUrl: null,
       autoOpenPreview: false,
     } as const;

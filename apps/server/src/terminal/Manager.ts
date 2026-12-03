@@ -257,6 +257,16 @@ export class TerminalManager extends Context.Service<
     }) => Effect.Effect<void>;
 
     /**
+     * What settling a thread closes: terminals opened with `stopOnSettle`,
+     * even while they run a command, then the idle ones `closeIdle` closes.
+     */
+    readonly closeOnSettle: (input: {
+      readonly threadId: string;
+      /** Closes the checkout's shared terminals instead of the thread's own. */
+      readonly scopeKey?: string | undefined;
+    }) => Effect.Effect<void>;
+
+    /**
      * Subscribe to terminal runtime events with a direct callback.
      *
      * Returns an unsubscribe function.
@@ -365,6 +375,8 @@ interface TerminalSessionState {
   runtimeEnv: Record<string, string> | null;
   /** Set by `run`: the command it typed, and how to type it again after a restart. */
   launch: TerminalLaunch | null;
+  /** A project action that opted in: settling its thread closes it even mid-command. */
+  stopOnSettle: boolean;
 }
 
 interface TerminalLaunch {
@@ -2856,6 +2868,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         childCommandLabel: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
         launch: null,
+        stopOnSettle: input.stopOnSettle ?? false,
       };
 
       const createdSession = session;
@@ -2883,6 +2896,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     const liveSession = existing.value;
+    if (input.stopOnSettle !== undefined) liveSession.stopOnSettle = input.stopOnSettle;
     const nextRuntimeEnv = normalizedRuntimeEnv(input.env);
     const currentRuntimeEnv = liveSession.runtimeEnv;
     const targetCols = input.cols ?? liveSession.cols;
@@ -3298,6 +3312,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           childCommandLabel: null,
           runtimeEnv: normalizedRuntimeEnv(input.env),
           launch: null,
+          stopOnSettle: false,
         };
         const createdSession = session;
         yield* modifyManagerState((state) => {
@@ -3425,6 +3440,19 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ),
     );
 
+  const closeOnSettle: TerminalManager["Service"]["closeOnSettle"] = (input) =>
+    withOwnerLock(
+      input,
+      Effect.gen(function* () {
+        const sessions = yield* sessionsForOwner(input);
+        yield* Effect.forEach(
+          sessions.filter((session) => session.stopOnSettle),
+          (session) => closeSession(input, session.terminalId, false),
+          { discard: true },
+        );
+      }),
+    ).pipe(Effect.andThen(closeIdle(input)));
+
   /** Tells metadata subscribers a session's launch changed, as subprocess activity does. */
   const publishLaunchChange = (session: TerminalSessionState) =>
     publishEvent({
@@ -3532,6 +3560,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     restart,
     close,
     closeIdle,
+    closeOnSettle,
     subscribe,
     subscribeMetadata,
   });

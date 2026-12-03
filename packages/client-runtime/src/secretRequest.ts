@@ -1,4 +1,8 @@
-import type { OrchestrationV2TurnItem, SecretRequestAnswerInput } from "@t3tools/contracts";
+import type {
+  OrchestrationV2TurnItem,
+  SecretReference,
+  SecretRequestAnswerInput,
+} from "@t3tools/contracts";
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -63,16 +67,22 @@ export function secretRequestDisplay(
   }
 }
 
+/** A typed value, a reference the server reads once from a secret provider, or a decline. */
+export type SecretRequestReply =
+  | { readonly type: "save"; readonly secret: string }
+  | { readonly type: "reference"; readonly reference: SecretReference }
+  | { readonly type: "decline" };
+
 /**
  * Builds the RPC payload for an answer. A save with a blank value returns null,
  * since the server rejects it; callers keep Save disabled instead.
  */
 export function secretRequestAnswerInput(
   item: Pick<SecretRequestItem, "id" | "threadId">,
-  answer: { readonly type: "save"; readonly secret: string } | { readonly type: "decline" },
+  answer: SecretRequestReply,
 ): SecretRequestAnswerInput | null {
-  if (answer.type === "decline") {
-    return { threadId: item.threadId, turnItemId: item.id, answer: { type: "decline" } };
+  if (answer.type === "decline" || answer.type === "reference") {
+    return { threadId: item.threadId, turnItemId: item.id, answer };
   }
   const secret = answer.secret.trim();
   if (secret.length === 0) return null;

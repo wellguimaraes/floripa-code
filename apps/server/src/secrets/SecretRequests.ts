@@ -15,6 +15,7 @@ import {
   SecretRef,
   SecretRequestError,
   type ProjectId,
+  type SecretReference,
   type SecretRequestAnswerInput,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -35,6 +36,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as SecretResolver from "./SecretResolver.ts";
 
 const SECRET_REF_PREFIX = "secret-ref:";
 /** Store name for a ref's value; refs are fixed-length hex, so names stay short and safe. */
@@ -110,10 +112,26 @@ const make = Effect.gen(function* () {
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
   const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const resolver = yield* SecretResolver.SecretResolver;
 
   const salt = Buffer.from(
     yield* store.getOrCreateRandom("secret-request-salt", 32).pipe(Effect.orDie),
   ).toString("hex");
+
+  const readReference = Effect.fn("SecretRequests.readReference")(function* (
+    reference: SecretReference,
+  ) {
+    // The resolver keeps failed reads for the server's life; a retry after unlocking must re-read.
+    yield* resolver.invalidate([reference]);
+    const [value] = yield* resolver.read([reference]);
+    if (value === undefined || value.trim() === "") {
+      return yield* new SecretRequestError({
+        reason: "reference_unreadable",
+        provider: yield* resolver.label(reference.provider),
+      });
+    }
+    return value;
+  });
 
   const answer: SecretRequests["Service"]["answer"] = (input) =>
     Effect.gen(function* () {
@@ -140,14 +158,21 @@ const make = Effect.gen(function* () {
       if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
         return yield* new SecretRequestError({ reason: "agent_stopped" });
       }
+      // A reference is read once here and then kept like a typed value.
+      const secret =
+        input.answer.type === "save"
+          ? input.answer.secret
+          : input.answer.type === "reference"
+            ? yield* readReference(input.answer.reference)
+            : undefined;
       // Store first: the card only says saved once the value is kept. Create,
       // not set: a second answer racing this one must not replace the value.
       // A value already there on a card still pending is an earlier save whose
       // record failed and could not be cleaned up; recording it finishes that save.
-      if (input.answer.type === "save") {
+      if (secret !== undefined) {
         const encoded = yield* encodeStored({
           projectId: records.thread.projectId,
-          value: input.answer.secret,
+          value: secret,
           savedAt: yield* Clock.currentTimeMillis,
         }).pipe(Effect.orDie);
         yield* store
@@ -162,7 +187,7 @@ const make = Effect.gen(function* () {
             ),
           );
       }
-      const secretStatus = input.answer.type === "save" ? "saved" : "declined";
+      const secretStatus = secret === undefined ? "declined" : "saved";
       yield* threadManagement
         .dispatch({
           type: "secret_request.record",
@@ -182,12 +207,12 @@ const make = Effect.gen(function* () {
           // The card still says pending, so the user can save again; the value
           // stored above would make that retry look already answered.
           Effect.tapError(() =>
-            input.answer.type === "save"
+            secret !== undefined
               ? removeLogged(storeName(refFor(salt, input.threadId, item.id)))
               : Effect.void,
           ),
         );
-      if (input.answer.type !== "save") return;
+      if (secret === undefined) return;
       // A request is answered once: if the agent's wait closed the card between
       // the checks above and this record, the record changed nothing. Nobody
       // will receive the ref, so the value is deleted rather than left to expire.

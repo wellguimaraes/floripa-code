@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import {
   HTML_RENDER_MEASURE_FONTS,
   HTML_RENDER_MEASURE_WIDTHS,
@@ -197,6 +198,102 @@ describe("HtmlRender", () => {
       const html = yield* fileSystem.readFileString(stored ?? "");
       expect(html).toContain('<style id="t3-theme">');
       expect(html).toContain("<p>Quarterly revenue</p>");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("publishes a page from an .html file as a snapshot", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const threadId = ThreadId.make("thread-html-path");
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-page-" });
+      const file = path.join(directory, "report.html");
+      yield* fileSystem.writeFileString(file, "<!doctype html><p>First draft</p>");
+
+      const first = yield* htmlRender.publish({
+        threadId,
+        path: file,
+        title: "Report",
+        height: 300,
+      });
+      yield* fileSystem.writeFileString(file, "<!doctype html><p>Second draft</p>");
+
+      const stored = yield* fileSystem.readFileString(
+        resolveAttachmentPathById({
+          attachmentsDir: config.attachmentsDir,
+          attachmentId: first.attachmentId,
+        }) ?? "",
+      );
+      expect(stored).toContain("<p>First draft</p>");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("refuses anything but a regular, singly linked .html file of at most 25 MiB", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const threadId = ThreadId.make("thread-html-path-guard");
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-page-" });
+      const secret = path.join(directory, "id_rsa");
+      yield* fileSystem.writeFileString(secret, "PRIVATE KEY");
+      const page = path.join(directory, "page.html");
+      yield* fileSystem.writeFileString(page, "<!doctype html><p>linked</p>");
+      const hardLinked = path.join(directory, "linked.html");
+      yield* fileSystem.link(page, hardLinked);
+      // `mv .env renamed.html` keeps one link and an .html name; only its bytes give it away.
+      const renamed = path.join(directory, "renamed.html");
+      yield* fileSystem.writeFileString(renamed, "API_KEY=abc123\n");
+      const folder = path.join(directory, "folder.html");
+      yield* fileSystem.makeDirectory(folder);
+
+      for (const file of [
+        "page.html",
+        "//attacker/share/page.html",
+        path.join(directory, "missing.html"),
+        secret,
+        hardLinked,
+        renamed,
+        folder,
+      ]) {
+        const error = yield* htmlRender
+          .publish({ threadId, path: file, title: "X", height: 200 })
+          .pipe(Effect.flip);
+        expect(error, file).toBeInstanceOf(HtmlRender.HtmlRenderFileError);
+      }
+      const huge = path.join(directory, "huge.html");
+      yield* fileSystem.writeFileString(huge, "");
+      yield* fileSystem.truncate(huge, 25 * 1024 * 1024 + 1);
+      const tooLarge = yield* htmlRender
+        .publish({ threadId, path: huge, title: "X", height: 200 })
+        .pipe(Effect.flip);
+      expect(tooLarge).toBeInstanceOf(HtmlRender.HtmlRenderFileTooLargeError);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.skipIf(!symlinksSupported)("refuses an .html symlink to another file", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-page-" });
+      const secret = path.join(directory, "id_rsa");
+      yield* fileSystem.writeFileString(secret, "PRIVATE KEY");
+      const symlinked = path.join(directory, "symlinked.html");
+      yield* fileSystem.symlink(secret, symlinked);
+
+      const error = yield* htmlRender
+        .publish({
+          threadId: ThreadId.make("thread-html-path-link"),
+          path: symlinked,
+          title: "X",
+          height: 200,
+        })
+        .pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(HtmlRender.HtmlRenderFileError);
     }).pipe(Effect.provide(layerTest)),
   );
 

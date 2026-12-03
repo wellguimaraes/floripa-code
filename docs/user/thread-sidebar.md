@@ -152,7 +152,11 @@ and prevents automatic settlement until new activity resumes the usual rules.
 Manually settling an idle thread dismisses unanswered async questions without
 sending an answer or restarting the agent. Settling also closes the thread's
 terminals that wait at an idle prompt, and keeps their output. A terminal that
-runs a command, such as a dev server, stays open.
+runs a command, such as a dev server, stays open unless its action has **Stop this action
+when the thread settles** turned on in Settings > Projects > Actions, or
+`"stopOnSettle": true` in `t3.json`. Start the command through that action so Floripa Code
+can stop its terminal and child processes. Commands an agent starts with its own shell
+tools are not stopped.
 
 To reclaim disk space from settled work, turn on **Run in the thread's worktree when the
 thread settles** for one of the project's actions, or set `"runOnSettle": true` on a
@@ -290,4 +294,6 @@ selected, the options apply to every connected environment.
 Choose **Snooze → Custom…** from a thread's menu to pick a date and time in your
 local time zone, or a duration in minutes, hours, or days. Durations start when
 you confirm; one day means 24 hours. On web and desktop, you can also snooze
-several selected threads together. Choose **Wake thread** to bring a thread back early.
+several selected threads together. **Snooze → Indefinitely** keeps a thread snoozed
+until you wake it; approvals, questions, errors, and new messages still wake it early.
+Choose **Wake thread** to bring a thread back early.

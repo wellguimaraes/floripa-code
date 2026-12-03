@@ -61,6 +61,8 @@ export const TerminalOpenInput = Schema.Struct({
    */
   command: Schema.optional(TerminalCommandSchema),
   restartOnRestore: Schema.optional(Schema.Boolean),
+  /** Close this terminal, even while it runs a command, when its thread settles. */
+  stopOnSettle: Schema.optional(Schema.Boolean),
 });
 export type TerminalOpenInput = typeof TerminalOpenInput.Type;
 
