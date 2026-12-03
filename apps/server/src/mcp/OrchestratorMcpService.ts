@@ -74,6 +74,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { idleSummaryRun } from "../orchestration-v2/IdleSummary.ts";
+import type {
+  ProjectionRecordField,
+  ProjectionRecordFilter,
+} from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   subagentResultForRun,
@@ -398,6 +402,28 @@ function isTerminalTaskStatus(
   );
 }
 
+/** The tasks `directAppOwnedChildTasks` can pick, so a long parent's other tasks stay unread. */
+function directChildTaskCandidateIds(
+  parentThreadId: ThreadId,
+  target: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  returnedRunIds: ReadonlySet<RunId | null>,
+): ReadonlyArray<NodeId> {
+  if (
+    target.thread.lineage.parentThreadId !== parentThreadId ||
+    target.thread.lineage.relationshipToParent !== "subagent"
+  ) {
+    return [];
+  }
+  const ids = new Set<NodeId>();
+  if (target.thread.forkedFrom?.type === "node") ids.add(target.thread.forkedFrom.nodeId);
+  for (const run of target.runs) {
+    if (returnedRunIds.has(run.id) && run.delegatedTaskId !== undefined) {
+      ids.add(run.delegatedTaskId);
+    }
+  }
+  return [...ids];
+}
+
 function directAppOwnedChildTasks(
   parent: Pick<OrchestrationV2ThreadProjection, "thread" | "subagents">,
   target: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
@@ -430,8 +456,9 @@ function directAppOwnedChildTasks(
   );
 }
 
+// The child's transfers include the results it sent, so the parent's transfers are never read.
 function taskResultTransfer(
-  parent: Pick<OrchestrationV2ThreadProjection, "thread" | "contextTransfers">,
+  parentThreadId: ThreadId,
   child: Pick<OrchestrationV2ThreadProjection, "runs" | "contextTransfers">,
   task: OrchestrationV2Subagent,
 ) {
@@ -446,18 +473,18 @@ function taskResultTransfer(
       .map((run) => run.id),
   );
   if (originalRun !== undefined) resultRunIds.add(originalRun.id);
-  return parent.contextTransfers.find(
+  return child.contextTransfers.find(
     (transfer) =>
       transfer.type === "subagent_result" &&
       transfer.sourceThreadId === task.childThreadId &&
-      transfer.targetThreadId === parent.thread.id &&
+      transfer.targetThreadId === parentThreadId &&
       ((transfer.sourcePoint.runId !== undefined && resultRunIds.has(transfer.sourcePoint.runId)) ||
         (transfer.sourcePoint.runId === undefined && originalRun?.delegatedTaskId === undefined)),
   );
 }
 
 function pageIncludesTerminalTaskResult(input: {
-  readonly parent: Pick<OrchestrationV2ThreadProjection, "thread" | "contextTransfers">;
+  readonly parentThreadId: ThreadId;
   readonly page: ReadonlyArray<OrchestrationV2ThreadProjection["visibleTurnItems"][number]>;
   readonly task: OrchestrationV2Subagent;
   readonly target: Pick<
@@ -466,7 +493,7 @@ function pageIncludesTerminalTaskResult(input: {
   >;
   readonly maxChars: number;
 }): boolean {
-  const transfer = taskResultTransfer(input.parent, input.target, input.task);
+  const transfer = taskResultTransfer(input.parentThreadId, input.target, input.task);
   if (transfer === undefined) return false;
   const run =
     transfer.sourcePoint.runId === undefined
@@ -925,22 +952,13 @@ const make = Effect.gen(function* () {
           ),
         );
 
-  const loadProjection = (threadId: ThreadId) =>
+  const loadThreadRecords = <K extends ProjectionRecordField>(
+    threadId: ThreadId,
+    fields: ReadonlyArray<K>,
+    filter?: ProjectionRecordFilter,
+  ) =>
     threadManagement
-      .getThreadRecords(
-        threadId,
-        [
-          "runs",
-          "messages",
-          "subagents",
-          "providerThreads",
-          "providerTurns",
-          "runtimeRequests",
-          "contextTransfers",
-          "turnItems",
-        ],
-        { turnItemTypes: [], messageRoles: ["user"] },
-      )
+      .getThreadRecords(threadId, fields, filter)
       .pipe(
         Effect.mapError((error) =>
           failure(
@@ -950,33 +968,18 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  const loadProjectThread = (
-    projectId: OrchestrationV2ThreadProjection["thread"]["projectId"],
-    threadId: ThreadId,
-  ) =>
-    threadManagement
-      .getProjectThreadRecords(
-        { projectId, threadId },
-        [
-          "runs",
-          "messages",
-          "subagents",
-          "providerThreads",
-          "providerTurns",
-          "runtimeRequests",
-          "contextTransfers",
-          "turnItems",
-        ],
-        { turnItemTypes: [], messageRoles: ["user"] },
-      )
-      .pipe(Effect.mapError(threadManagementFailure));
+  // Runs on every MCP call, and long threads hold thousands of records; callers need only active runs.
+  const loadCallerRecords = <K extends "runs">(threadId: ThreadId, fields: ReadonlyArray<K>) =>
+    loadThreadRecords(threadId, fields, {
+      runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+    });
 
   /**
    * The caller's own thread and the most it may hand to threads it targets. A
    * thread caller is capped by its own modes; an OAuth client by the ceiling
    * chosen when it was approved.
    */
-  const loadCaller = (scope: McpInvocationScope) =>
+  const loadCaller = <K extends "runs">(scope: McpInvocationScope, fields: ReadonlyArray<K>) =>
     Effect.gen(function* () {
       yield* requireCapability(scope);
       if (scope.thread === undefined) {
@@ -988,7 +991,7 @@ const make = Effect.gen(function* () {
           } satisfies { runtimeMode: RuntimeMode; interactionMode: ProviderInteractionMode },
         } as const;
       }
-      const parent = yield* loadProjection(scope.thread.threadId);
+      const parent = yield* loadCallerRecords(scope.thread.threadId, fields);
       return {
         parent,
         limits: {
@@ -1003,7 +1006,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* requireCapability(scope);
       const threadScope = yield* requireThreadScope(scope, operation);
-      const parent = yield* loadProjection(threadScope.thread.threadId);
+      const parent = yield* loadCallerRecords(threadScope.thread.threadId, ["runs"]);
       return { scope: threadScope, parent } as const;
     });
 
@@ -1032,13 +1035,21 @@ const make = Effect.gen(function* () {
       if (shell === null || shell.deletedAt !== null) {
         return yield* failure("thread_not_found", `Thread ${threadId} was not found.`);
       }
-      return yield* loadProjectThread(shell.projectId, threadId);
+      // Keeps legacy import and project validation; callers read only the thread row.
+      return yield* threadManagement
+        .getProjectThreadRecords({ projectId: shell.projectId, threadId }, [])
+        .pipe(Effect.mapError(threadManagementFailure));
     });
 
-  const loadScopedThread = (scope: McpInvocationScope, threadId: ThreadId) =>
+  const loadScopedThread = <K extends "runs">(
+    scope: McpInvocationScope,
+    threadId: ThreadId,
+    callerFields: ReadonlyArray<K>,
+  ) =>
     Effect.gen(function* () {
-      const caller = yield* loadCaller(scope);
-      const target =
+      const caller = yield* loadCaller(scope, callerFields);
+      // Only the thread row: the caller's own record holds just its active runs.
+      const target: Pick<OrchestrationV2ThreadProjection, "thread"> =
         caller.parent !== undefined && threadId === caller.parent.thread.id
           ? caller.parent
           : yield* loadTargetThread(threadId);
@@ -1084,7 +1095,7 @@ const make = Effect.gen(function* () {
 
   const loadReadableThread = (scope: McpInvocationScope, threadId: ThreadId) =>
     Effect.gen(function* () {
-      const { parent } = yield* loadCaller(scope);
+      const { parent } = yield* loadCaller(scope, []);
       const shell = yield* threadManagement
         .getThreadShell(threadId)
         .pipe(Effect.mapError(threadManagementFailure));
@@ -1268,7 +1279,10 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> =>
     Effect.gen(function* () {
       yield* requireCapability(scope);
-      const parentProjection = yield* loadProjection(scope.thread.threadId);
+      // A dispatcher thread holds thousands of tasks, each with its full prompt; read only this one.
+      const parentProjection = yield* loadThreadRecords(scope.thread.threadId, ["subagents"], {
+        subagentIds: [taskId],
+      });
       const task = parentProjection.subagents.find(
         (candidate) =>
           candidate.id === taskId &&
@@ -1352,7 +1366,7 @@ const make = Effect.gen(function* () {
           : taskResultRun !== undefined && isTerminalTaskStatus(status)
             ? subagentResultForRun(childProjection, taskResultRun).text
             : null;
-      const resultTransfers = parentProjection.contextTransfers.filter(
+      const resultTransfers = childControls.contextTransfers.filter(
         (transfer) =>
           transfer.type === "subagent_result" &&
           transfer.sourceThreadId === task.childThreadId &&
@@ -1366,7 +1380,8 @@ const make = Effect.gen(function* () {
               ? resultTransfers.find((transfer) => transfer.sourcePoint.runId === undefined)
               : undefined) ??
             null);
-      const resultTransfer = taskResultTransfer(parentProjection, childProjection, task) ?? null;
+      const resultTransfer =
+        taskResultTransfer(scope.thread.threadId, childProjection, task) ?? null;
       const terminalStatus = terminalRun === undefined ? null : taskStatusForRun(terminalRun);
       const response = {
         taskId: task.id,
@@ -1397,7 +1412,9 @@ const make = Effect.gen(function* () {
         task.completionDelivery?.state !== "acknowledged" &&
         task.completionDelivery?.state !== "disposed"
       ) {
-        const observingRun = ThreadManagementService.latestActiveRun(parentProjection);
+        const observingRun = ThreadManagementService.latestActiveRun(
+          yield* loadCallerRecords(scope.thread.threadId, ["runs"]),
+        );
         const acknowledgementRequestKey = yield* requestKey(undefined);
         yield* threadManagement
           .dispatch({
@@ -1552,7 +1569,7 @@ const make = Effect.gen(function* () {
   return OrchestratorMcpService.of({
     scheduleTask: (scope, input) =>
       Effect.gen(function* () {
-        const { parent, limits } = yield* loadCaller(scope);
+        const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const projectId = yield* resolveProjectTarget(parent, input.projectId);
         yield* assertLiveCallerForOtherProject(scope, parent, projectId);
         const project = yield* requireProject(projectId);
@@ -1617,7 +1634,7 @@ const make = Effect.gen(function* () {
       }),
     listScheduledTasks: (scope, input) =>
       Effect.gen(function* () {
-        const { parent, limits } = yield* loadCaller(scope);
+        const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const projectId = input.projectId ?? parent?.thread.projectId;
         const { tasks } = yield* scheduledTasks
           .list()
@@ -1635,7 +1652,7 @@ const make = Effect.gen(function* () {
       }),
     updateScheduledTask: (scope, input) =>
       Effect.gen(function* () {
-        const { parent, limits } = yield* loadCaller(scope);
+        const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
@@ -1712,7 +1729,7 @@ const make = Effect.gen(function* () {
       }),
     deleteScheduledTask: (scope, input) =>
       Effect.gen(function* () {
-        const { parent, limits } = yield* loadCaller(scope);
+        const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* scheduledTasks
@@ -1887,7 +1904,7 @@ const make = Effect.gen(function* () {
 
     capabilities: (scope) =>
       Effect.gen(function* () {
-        const { parent, limits } = yield* loadCaller(scope);
+        const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const providers = yield* loadProviders;
         const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
         return {
@@ -2093,7 +2110,10 @@ const make = Effect.gen(function* () {
         const scope = yield* requireThreadScope(callerScope, "task_cancel");
         const current = yield* readTask(scope, input.taskId);
         const key = yield* requestKey(input.clientRequestId);
-        const parentProjection = yield* loadProjection(scope.thread.threadId);
+        // Only the thread row and the one task: the parent may hold thousands of tasks.
+        const parentProjection = yield* loadThreadRecords(scope.thread.threadId, ["subagents"], {
+          subagentIds: [input.taskId],
+        });
         // Cancelling stops the child and every task under it, each a write to a
         // thread its user may have raised above the parent's modes since it was
         // delegated. All of them are checked before anything is stopped.
@@ -2213,7 +2233,7 @@ const make = Effect.gen(function* () {
         }
         // A task waiting on its own delegates has work to stop below it. One with neither
         // a running turn nor delegates (such as one awaiting a restart) keeps its delivery.
-        const child = yield* loadProjection(current.childThreadId);
+        const child = yield* loadCallerRecords(current.childThreadId, ["runs"]);
         if (
           current.workState !== "waiting_for_children" &&
           ThreadManagementService.latestActiveRun(child) === undefined
@@ -2335,7 +2355,7 @@ const make = Effect.gen(function* () {
                     ),
                   );
               }
-              const projection = yield* loadProjection(threadId);
+              const projection = yield* loadThreadRecords(threadId, ["runs"]);
               const run = projection.runs.at(-1);
               yield* threadManagement
                 .dispatch({
@@ -2377,7 +2397,7 @@ const make = Effect.gen(function* () {
       }),
     listThreads: (scope, input) =>
       Effect.gen(function* () {
-        const { parent } = yield* loadCaller(scope);
+        const { parent } = yield* loadCaller(scope, []);
         const projectId = yield* resolveProjectTarget(parent, input.projectId);
         const projectThreads = yield* threadManagement
           .listProjectThreads({
@@ -2459,8 +2479,23 @@ const make = Effect.gen(function* () {
             .filter((row) => row.sourceThreadId === target.thread.id)
             .map((row) => row.item.runId),
         );
+        const candidateTaskIds =
+          parent === undefined
+            ? []
+            : directChildTaskCandidateIds(parent.thread.id, target, returnedRunIds);
         const tasks =
-          parent === undefined ? [] : directAppOwnedChildTasks(parent, target, returnedRunIds);
+          parent === undefined || candidateTaskIds.length === 0
+            ? []
+            : directAppOwnedChildTasks(
+                {
+                  thread: parent.thread,
+                  subagents: (yield* loadThreadRecords(parent.thread.id, ["subagents"], {
+                    subagentIds: candidateTaskIds,
+                  })).subagents,
+                },
+                target,
+                returnedRunIds,
+              );
         if (
           parent !== undefined &&
           scope.thread !== undefined &&
@@ -2468,7 +2503,7 @@ const make = Effect.gen(function* () {
           (input.textOffset ?? 0) === 0
         ) {
           for (const task of tasks) {
-            const transfer = taskResultTransfer(parent, target, task);
+            const transfer = taskResultTransfer(parent.thread.id, target, task);
             const resultRunId = transfer?.sourcePoint.runId ?? delegatedTaskRun(target, task)?.id;
             const resultRunIds = resultRunId === undefined ? [] : [resultRunId];
             const resultRecords = yield* threadManagement
@@ -2481,7 +2516,7 @@ const make = Effect.gen(function* () {
               .pipe(Effect.mapError(threadManagementFailure));
             if (
               pageIncludesTerminalTaskResult({
-                parent,
+                parentThreadId: parent.thread.id,
                 page,
                 task,
                 target: { ...target, ...resultRecords },
@@ -2518,7 +2553,7 @@ const make = Effect.gen(function* () {
       }),
     sendToThread: (scope, input) =>
       Effect.gen(function* () {
-        const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId);
+        const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
         yield* assertLiveCallerForOtherThread(scope, parent, target);
         yield* resolveRuntimeMode(limits.runtimeMode, target.thread.runtimeMode);
         yield* resolveInteractionMode(limits.interactionMode, target.thread.interactionMode);
@@ -2571,7 +2606,7 @@ const make = Effect.gen(function* () {
       }),
     waitForThread: (scope, input) =>
       Effect.gen(function* () {
-        const { target } = yield* loadScopedThread(scope, input.threadId);
+        const { target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
         const result = yield* threadManagement
           .waitForThread({
             projectId: target.thread.projectId,
@@ -2592,7 +2627,7 @@ const make = Effect.gen(function* () {
       }),
     interruptThread: (scope, input) =>
       Effect.gen(function* () {
-        const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId);
+        const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
         yield* assertLiveCallerForOtherThread(scope, parent, target);
         // Stopping another thread's work is a write: it must run within the caller's modes.
         yield* resolveRuntimeMode(limits.runtimeMode, target.thread.runtimeMode);

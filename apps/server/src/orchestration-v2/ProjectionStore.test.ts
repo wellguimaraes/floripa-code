@@ -988,6 +988,112 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         }
       }),
   );
+  it.effect("run status and subagent id reads touch only the rows they name", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const threadId = yield* addRolledBackRecoveryCandidate("id-reads");
+      const rolledBack = (yield* store.getThreadProjection(threadId)).runs[0]!;
+      const live = {
+        ...rolledBack,
+        id: RunId.make("run:id-reads:live"),
+        ordinal: 2,
+        userMessageId: MessageId.make("message:id-reads:live"),
+        rootNodeId: NodeId.make("node:id-reads:live"),
+        status: "running" as const,
+        completedAt: null,
+      };
+      yield* store.apply({
+        id: EventId.make("event:id-reads:live"),
+        type: "run.created",
+        threadId,
+        runId: live.id,
+        nodeId: live.rootNodeId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: live,
+      });
+      const taskId = NodeId.make("subagent:id-reads:task");
+      yield* store.apply({
+        id: EventId.make("event:id-reads:task"),
+        type: "subagent.updated",
+        threadId,
+        runId: live.id,
+        nodeId: taskId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: taskId,
+          threadId,
+          runId: live.id,
+          parentNodeId: live.rootNodeId,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+          origin: "app_owned",
+          createdBy: "agent",
+          driver,
+          providerInstanceId,
+          providerThreadId: null,
+          childThreadId: null,
+          nativeTaskRef: null,
+          prompt: "Do the work",
+          title: "task",
+          model: null,
+          result: null,
+          updatedAt: now,
+        },
+      } as never);
+      // Payloads that do not decode: a read of these rows would fail the whole call.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_subagents (
+          subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
+          payload_json
+        ) VALUES
+          ('subagent:id-reads:other-1', ${threadId}, NULL, 'node', 'codex', 'app_owned', 'completed', ${nowIso}, '{}'),
+          ('subagent:id-reads:other-2', ${threadId}, NULL, 'node', 'codex', 'app_owned', 'completed', ${nowIso}, '{}')
+      `;
+
+      const { statements, tracer } = traceSqlStatements();
+      const active = yield* store
+        .getThreadRecords(threadId, ["runs"], { runStatuses: ["running", "waiting"] })
+        .pipe(Effect.withTracer(tracer));
+      assert.deepEqual(
+        active.runs.map((run) => run.id),
+        [live.id],
+      );
+      const tasks = yield* store
+        .getThreadRecords(threadId, ["subagents"], { subagentIds: [taskId] })
+        .pipe(Effect.withTracer(tracer));
+      assert.deepEqual(
+        tasks.subagents.map((task) => task.id),
+        [taskId],
+      );
+
+      const planOf = (table: string) =>
+        Effect.gen(function* () {
+          const statement = statements.find((candidate) =>
+            candidate.includes(`FROM orchestration_v2_projection_${table}`),
+          );
+          assert.isDefined(statement);
+          return (yield* sql.unsafe<{ readonly detail: string }>(
+            `EXPLAIN QUERY PLAN ${statement}`,
+            Array.from({ length: statement!.split("?").length - 1 }, () => threadId),
+          ))
+            .map((row) => row.detail)
+            .join("\n");
+        });
+      assert.include(yield* planOf("runs"), "orchestration_v2_projection_runs_thread_status_idx");
+      // Named ids are found by primary key, not by walking the thread's tasks.
+      const taskPlan = yield* planOf("subagents");
+      assert.include(taskPlan, "sqlite_autoindex_orchestration_v2_projection_subagents");
+      assert.notInclude(taskPlan, "orchestration_v2_projection_subagents_thread_idx");
+    }),
+  );
   it.effect("status and run filtered turn-item reads seek an index, not the whole thread", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
