@@ -1,12 +1,44 @@
-import { WS_METHODS } from "@t3tools/contracts";
+import { type TerminalAttachStreamEvent, type TerminalEvent, WS_METHODS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type { RpcServer } from "effect/rpc";
 
 const MAX_PENDING_CHUNKS = 8;
 const MAX_PENDING_BYTES = 64 * 1024;
+// Charge an envelope so tiny events cannot bypass the byte budget.
+const EVENT_OVERHEAD = 128;
 const isFull = (sizes: number[]) =>
   sizes.length >= MAX_PENDING_CHUNKS ||
   sizes.reduce((total, size) => total + size, 0) >= MAX_PENDING_BYTES;
+
+const byteLengthOf = (value: unknown) => (typeof value === "string" ? Buffer.byteLength(value) : 0);
+
+// Charges every variable-size field a terminal event can carry, so the byte
+// budget cannot be bypassed by a large payload in an uncharged field.
+const eventSize = (event: TerminalEvent | TerminalAttachStreamEvent) =>
+  EVENT_OVERHEAD +
+  ("threadId" in event ? byteLengthOf(event.threadId) + byteLengthOf(event.terminalId) : 0) +
+  (event.type === "output"
+    ? byteLengthOf(event.data)
+    : event.type === "error"
+      ? byteLengthOf(event.message)
+      : event.type === "activity"
+        ? byteLengthOf(event.label)
+        : "snapshot" in event
+          ? byteLengthOf(event.snapshot.threadId) +
+            byteLengthOf(event.snapshot.terminalId) +
+            byteLengthOf(event.snapshot.history) +
+            byteLengthOf(event.snapshot.cwd) +
+            byteLengthOf(event.snapshot.worktreePath) +
+            byteLengthOf(event.snapshot.label)
+          : 0);
+
+// Windowed streams carry terminal events, so charge their fields instead of
+// serializing every chunk just to measure it.
+const chunkSize = (values: ReadonlyArray<unknown>) =>
+  values.reduce<number>(
+    (total, value) => total + eventSize(value as TerminalEvent | TerminalAttachStreamEvent),
+    EVENT_OVERHEAD,
+  );
 
 export function withTerminalOutputWindow(
   protocol: RpcServer.Protocol["Service"],
@@ -47,9 +79,7 @@ export function withTerminalOutputWindow(
         } else if (response._tag === "Chunk") {
           const window = windows.get(`${clientId}:${response.requestId}`);
           if (window) {
-            // @effect-diagnostics-next-line preferSchemaOverJson:off
-            const size = Buffer.byteLength(JSON.stringify(response));
-            window.push(size);
+            window.push(chunkSize(response.values));
             if (!isFull(window)) {
               return send.pipe(
                 Effect.andThen(() =>

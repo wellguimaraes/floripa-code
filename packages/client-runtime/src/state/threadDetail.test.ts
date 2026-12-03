@@ -1,19 +1,24 @@
 import {
   EnvironmentId,
+  EventId,
   NodeId,
   ProviderDriverKind,
   RuntimeRequestId,
   TurnItemId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   ThreadId,
   RunId,
   MessageId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
+import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
 import { v2Projection, v2Now } from "./orchestrationV2TestFixtures.ts";
 import { EMPTY_THREAD_HISTORY_META } from "./threadHistoryMerge.ts";
 import { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
@@ -325,4 +330,86 @@ it("keeps worktree and pending requests stable during output updates, then refle
   expect(registry.get(details.worktreePathAtom(ref))).toBe("/workspace/moved");
   dispose();
   registry.dispose();
+});
+
+describe("queue workflow through a streamed message", () => {
+  const later = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
+  const streamed: OrchestrationV2ConversationMessage = {
+    id: MessageId.make("message-assistant"),
+    threadId: v2Projection.thread.id,
+    runId: RunId.make("run-1"),
+    nodeId: null,
+    role: "assistant",
+    text: "Hel",
+    attachments: [],
+    streaming: true,
+    createdBy: "agent",
+    creationSource: "provider",
+    createdAt: v2Now,
+    updatedAt: v2Now,
+  };
+  const queuedMessage: OrchestrationV2ConversationMessage = {
+    ...streamed,
+    id: MessageId.make("message-queued"),
+    runId: RunId.make("run-2"),
+    role: "user",
+    text: "Then run the tests",
+    streaming: false,
+    createdBy: "user",
+    creationSource: "mobile",
+  };
+  const queuedRun: OrchestrationV2Run = {
+    id: RunId.make("run-2"),
+    threadId: v2Projection.thread.id,
+    ordinal: 2,
+    providerInstanceId: v2Projection.thread.providerInstanceId,
+    modelSelection: v2Projection.thread.modelSelection,
+    providerThreadId: null,
+    userMessageId: queuedMessage.id,
+    rootNodeId: null,
+    activeAttemptId: null,
+    status: "queued",
+    requestedAt: v2Now,
+    startedAt: null,
+    completedAt: null,
+    checkpointId: null,
+    contextHandoffId: null,
+  };
+
+  it("keeps the queue workflow through streamed text and follows a queued message edit", () => {
+    let projection: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      runs: [queuedRun],
+      messages: [streamed, queuedMessage],
+    };
+    const live = () =>
+      AsyncResult.success(
+        threadState({ data: Option.some(projection), status: "live", error: Option.none() }),
+      );
+    const stateAtom = Atom.make(live());
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const queue = details.queueWorkflowAtom(ref);
+    const registry = AtomRegistry.make();
+    const dispose = registry.mount(queue);
+    const apply = (message: OrchestrationV2ConversationMessage) => {
+      projection = applyOrchestrationV2ProjectionEvent(projection, {
+        id: EventId.make(`event-${message.id}-${message.text.length}`),
+        type: "message.updated",
+        threadId: v2Projection.thread.id,
+        occurredAt: later,
+        payload: message,
+      })!;
+      registry.set(stateAtom, live());
+    };
+
+    const first = registry.get(queue);
+    apply({ ...streamed, text: "Hello", updatedAt: later });
+    apply({ ...streamed, text: "Hello there", updatedAt: later });
+    expect(registry.get(queue)).toBe(first);
+
+    apply({ ...queuedMessage, text: "Then run lint", updatedAt: later });
+    expect(registry.get(queue)?.queuedRuns.map((queued) => queued.text)).toEqual(["Then run lint"]);
+    dispose();
+    registry.dispose();
+  });
 });

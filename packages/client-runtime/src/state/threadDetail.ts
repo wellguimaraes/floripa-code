@@ -21,6 +21,30 @@ const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItem
   [],
 );
 
+// Streamed assistant text replaces `messages` without changing the queue, so keep the old value.
+function queueWorkflowStatesEqual(
+  left: ThreadQueueWorkflowState,
+  right: ThreadQueueWorkflowState,
+): boolean {
+  return (
+    left.activeRun === right.activeRun &&
+    left.isHeld === right.isHeld &&
+    left.canReorder === right.canReorder &&
+    left.canPromoteToSteer === right.canPromoteToSteer &&
+    left.canSendQueuedNow === right.canSendQueuedNow &&
+    left.queuedRuns.length === right.queuedRuns.length &&
+    left.queuedRuns.every((queued, index) => {
+      const other = right.queuedRuns[index]!;
+      return (
+        queued.run === other.run &&
+        queued.text === other.text &&
+        queued.attachments === other.attachments &&
+        queued.context === other.context
+      );
+    })
+  );
+}
+
 export function createEnvironmentThreadDetailAtoms<E>(
   threadStateAtom: (
     environmentId: ScopedThreadRef["environmentId"],
@@ -78,7 +102,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
         projection.providerSessions !== previous.providerSessions ||
         projection.providerTurns !== previous.providerTurns
       ) {
-        value = deriveThreadQueueWorkflowState(projection);
+        const next = deriveThreadQueueWorkflowState(projection);
+        if (value === null || !queueWorkflowStatesEqual(value, next)) value = next;
         const { thread, runs, messages, providerThreads, providerSessions, providerTurns } =
           projection;
         previous = { thread, runs, messages, providerThreads, providerSessions, providerTurns };

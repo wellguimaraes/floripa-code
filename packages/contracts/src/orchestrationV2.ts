@@ -224,6 +224,8 @@ export const OrchestrationV2TurnCapabilities = Schema.Struct({
   supportsSteeringByInterruptRestart: Schema.Boolean,
   supportsQueuedMessages: Schema.Boolean,
   terminalStatusQuality: Schema.Literals(["strong", "weak", "none"]),
+  // A released session reopens the provider's own thread rather than a summary of it.
+  supportsNativeResume: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2TurnCapabilities = typeof OrchestrationV2TurnCapabilities.Type;
 
