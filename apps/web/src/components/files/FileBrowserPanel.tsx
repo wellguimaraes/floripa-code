@@ -24,6 +24,7 @@ import { readLocalApi } from "~/localApi";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import { PIERRE_TREE_UNSAFE_CSS, pierreTreeStyle } from "~/pierre-tree-theme";
 
+import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import { areAllDirectoriesExpanded, setAllDirectoriesExpanded } from "./fileTreeExpansion";
 import { buildFileTreePathUpdates } from "./fileTreePathReconciliation";
@@ -39,6 +40,8 @@ interface FileBrowserPanelProps {
   /** Bumped when the same path should be revealed again (e.g. re-opened from search). */
   selectedPathRevealId: number;
   onOpenFile: (relativePath: string) => void;
+  /** Opens a markdown file rendered rather than as source. */
+  onOpenFilePreview?: (relativePath: string) => void;
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
 }
@@ -108,6 +111,7 @@ export default function FileBrowserPanel({
   selectedPath,
   selectedPathRevealId,
   onOpenFile,
+  onOpenFilePreview,
   onRefreshSelectedFile,
   workspaceMutationId,
 }: FileBrowserPanelProps) {
@@ -187,9 +191,14 @@ export default function FileBrowserPanel({
       : { x: anchorRect.left, y: anchorRect.bottom };
     const fileTarget = { environmentId, filePath: relativePath, workspaceRoot: cwd };
     const fileMenuItems = fileContextMenu.buildItems(fileTarget);
+    const canOpenPreview =
+      onOpenFilePreview !== undefined &&
+      entryKindsRef.current.get(relativePath) === "file" &&
+      isMarkdownPreviewFile(relativePath);
     try {
       const clicked = await api.contextMenu.show(
         [
+          ...(canOpenPreview ? [{ id: "open-preview", label: "Open preview" }] : []),
           ...fileMenuItems,
           { id: "copy-path", label: "Copy path" },
           { id: "copy-relative-path", label: "Copy relative path" },
@@ -205,6 +214,10 @@ export default function FileBrowserPanel({
         fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
       if (isFileMenuAction) {
         await fileContextMenu.activate(clicked as FileContextMenuAction, fileTarget);
+        return;
+      }
+      if (clicked === "open-preview") {
+        onOpenFilePreview?.(relativePath);
         return;
       }
       if (
