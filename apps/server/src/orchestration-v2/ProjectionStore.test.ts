@@ -1073,6 +1073,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         tasks.subagents.map((task) => task.id),
         [taskId],
       );
+      const runTasks = yield* store.getThreadRecords(threadId, ["subagents"], {
+        subagentRunIds: [live.id],
+      });
+      assert.deepEqual(
+        runTasks.subagents.map((task) => task.id),
+        [taskId],
+      );
 
       const planOf = (table: string) =>
         Effect.gen(function* () {
