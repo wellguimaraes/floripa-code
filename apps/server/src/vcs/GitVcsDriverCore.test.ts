@@ -909,6 +909,46 @@ it.effect("backs off and logs failed fetch attempts across linked worktrees", ()
   ).pipe(Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
 );
 
+const withRecordedGitArgs = Effect.fn("withRecordedGitArgs")(function* () {
+  const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const spawned: Array<ReadonlyArray<string>> = [];
+  const recording = ChildProcessSpawner.make((command) => {
+    if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
+    return delegate.spawn(command);
+  });
+  const driver = yield* makeGitVcsDriverCore().pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recording),
+  );
+  return { driver, spawned };
+});
+
+it.effect("a remote status poll reads the upstream and remote names once", () =>
+  Effect.gen(function* () {
+    const { driver, spawned } = yield* withRecordedGitArgs();
+    const cwd = yield* makeTmpDir();
+    const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+    const { initialBranch } = yield* initRepoWithCommit(cwd);
+    yield* git(remote, ["init", "--bare"]);
+    yield* git(cwd, ["remote", "add", "origin", remote]);
+    yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+
+    const status = yield* driver.statusDetailsRemote(cwd);
+
+    assert.equal(status.upstreamRef, `origin/${initialBranch}`);
+    assert.lengthOf(
+      spawned.filter((args) => args.includes("@{upstream}")),
+      1,
+    );
+    assert.lengthOf(
+      spawned.filter((args) => args.length === 1 && args[0] === "remote"),
+      1,
+    );
+  }).pipe(
+    Effect.provide(layerTest),
+    Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer))),
+  ),
+);
+
 it.effect.each([
   {
     name: "HTTPS credentials",
