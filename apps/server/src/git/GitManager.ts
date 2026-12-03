@@ -1395,8 +1395,9 @@ export const make = Effect.gen(function* () {
       return null;
     }
 
+    // A repository without remotes cannot have a pull request.
     const lookupPr =
-      details.branch !== null
+      details.branch !== null && details.hasPrimaryRemote
         ? lookupStatusPr(
             cwd,
             {
@@ -1839,7 +1840,10 @@ export const make = Effect.gen(function* () {
     } | null = null;
 
     if (result.action !== "commit") {
-      const finalStatus = yield* gitCore.statusDetails(cwd);
+      const finalStatus = yield* gitCore.statusDetailsRemote(cwd, {
+        refreshUpstream: false,
+        includeAheadOfDefault: false,
+      });
       if (finalStatus.branch) {
         finalBranchContext = {
           branch: finalStatus.branch,
