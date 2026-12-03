@@ -1,4 +1,5 @@
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { copySnapshot } from "./copySnapshot";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { runtimeModeConfig, runtimeModeOptions as runtimeModes } from "./runtimeModeConfig";
@@ -200,7 +201,10 @@ import {
 } from "../../lib/terminalContext";
 import { useComposerPathSearch } from "../../lib/composerPathSearchState";
 import { useBrowsesHome, useHomePathBrowse } from "../../lib/homePathBrowse";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import {
   getRestingComposerImagePreviewCounts,
   shouldAnimateComposerRestingTransition,
@@ -1892,12 +1896,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return stored ? { src: stored.previewUrl, file: stored.file } : null;
     },
   );
+  /** Copies a snapshot image with its context fragment; `buildContextClipboardFragment` is defined below. */
+  const copyComposerSnapshot = useStableCallback(async (imageId: string) => {
+    const image = composerImages.find((candidate) => candidate.id === imageId);
+    if (!image) throw new Error("Snapshot is no longer available.");
+    const contextId = toKindScopedComposerContextId("image", image.id);
+    const fragment = buildContextClipboardFragment([contextId]);
+    if (!fragment || !image.previewUrl) throw new Error("The snapshot is not ready to copy.");
+    await copySnapshot(
+      image.previewUrl,
+      formatComposerContextReference({ kind: "image", contextId, label: image.name }),
+      fragment,
+    );
+  });
   const composerContextActions = useMemo(
     () => ({
       environmentId,
       cwd: gitCwd,
       expandImage: (imageId: string) => {
-        const preview = buildExpandedImagePreview(composerImages, imageId, saveComposerImageEdit);
+        const preview = buildExpandedImagePreview(
+          composerImages,
+          imageId,
+          copyComposerSnapshot,
+          saveComposerImageEdit,
+        );
         if (preview) onExpandImage(preview);
       },
       openFile: setPreviewFileId,
@@ -1940,6 +1962,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onExpandImage,
       openPrLink,
       routeThreadRef,
+      copyComposerSnapshot,
       saveComposerImageEdit,
     ],
   );
@@ -3209,7 +3232,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               attachment,
               uploadsByImageId[attachment.id],
             );
-            return record ? [record] : [];
+            if (!record) return [];
+            // A snapshot's app and accessibility data travel with it into another composer.
+            return [
+              record.kind === "image" && attachment.type === "image" && attachment.source
+                ? { ...record, source: attachment.source }
+                : record,
+            ];
           }),
       ];
       if (records.length === 0) return null;
@@ -3290,6 +3319,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           sizeBytes: file.size,
           previewUrl: URL.createObjectURL(file),
           file,
+          ...(record.source ? { source: record.source } : {}),
         });
         if (!accepted.includes(localId))
           fail("The draft rejected this attachment (duplicate or attachment limit reached).");
@@ -5441,6 +5471,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               const preview = buildExpandedImagePreview(
                 composerImages,
                 image.id,
+                copyComposerSnapshot,
                 saveComposerImageEdit,
               );
               if (preview) onExpandImage(preview);
@@ -6264,7 +6295,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     // composer is at its attachment limit: `addComposerAttachments` surfaces
     // those as a toast and a thread error. An early return here would swallow
     // the paste with no feedback.
+    // A copied snapshot carries its image file beside its context fragment; the importer brings
+    // back the snapshot's app and accessibility data, which a bare file paste would drop.
+    const pastedContext =
+      !isLiteralPendingAnswer &&
+      (readPastedComposerContext(event.clipboardData)?.records.length ?? 0) > 0;
     if (
+      !pastedContext &&
       files.length > 0 &&
       activeThreadId &&
       shouldHandleComposerAttachmentPaste({ files, plainText })
@@ -6276,7 +6313,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
 
     // Copied T3 chips need the structured importer to bring their records and files along.
-    if ((readPastedComposerContext(event.clipboardData)?.records.length ?? 0) > 0) return;
+    if (pastedContext) return;
     if (!foldPastedText(plainText, bypassAutoAttachment)) {
       return;
     }
@@ -7316,6 +7353,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                   const preview = buildExpandedImagePreview(
                                     composerImages,
                                     image.id,
+                                    copyComposerSnapshot,
                                     saveComposerImageEdit,
                                   );
                                   if (!preview) return;
@@ -7341,6 +7379,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             {image.source?.kind === "snap-shot" ? (
                               <SnapShotAttachmentDetails
                                 source={image.source}
+                                onCopySnapshot={
+                                  image.previewUrl
+                                    ? () => copyComposerSnapshot(image.id)
+                                    : undefined
+                                }
                                 className={cn(
                                   upload?.status === "uploading" && "bottom-4",
                                   upload?.status === "failed" && "bottom-8",
