@@ -507,6 +507,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["prompt dialog resume interrupted threads restart update never always"],
   },
   {
+    id: "keep-awake-while-agents-work",
+    title: "Keep awake while agents work",
+    to: "/settings/general",
+    scope: "environment-defaults",
+    searchTerms: ["caffeinate sleep prevent stay awake power laptop lid inhibit"],
+  },
+  {
     id: "background-activity",
     title: "Background activity",
     to: "/settings/general",
