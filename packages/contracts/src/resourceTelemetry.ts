@@ -6,6 +6,58 @@ import { DesktopUpdateStateSchema } from "./ipc.ts";
 
 export const RESOURCE_MONITOR_PROTOCOL_VERSION = 3 as const;
 
+export const HostPressureLevel = Schema.Literals(["none", "elevated", "severe"]);
+export type HostPressureLevel = typeof HostPressureLevel.Type;
+
+/** Most actionable first: memory and disk failures end turns, overload only slows them. */
+export const HOST_PRESSURE_KINDS = ["memory", "disk", "cpu"] as const;
+export const HostPressureKind = Schema.Literals(HOST_PRESSURE_KINDS);
+export type HostPressureKind = typeof HostPressureKind.Type;
+
+/**
+ * When each severe kind became severe, in server epoch milliseconds. A new time means a new
+ * episode, so a client's "hide until it clears" ends when the problem does.
+ */
+export const HostPressureSevereSince = Schema.Struct({
+  memory: Schema.optionalKey(NonNegativeInt),
+  disk: Schema.optionalKey(NonNegativeInt),
+  cpu: Schema.optionalKey(NonNegativeInt),
+});
+export type HostPressureSevereSince = typeof HostPressureSevereSince.Type;
+
+/** Whether work on the machine is stalling, by cause. Busy is not stalling. */
+export const HostPressure = Schema.Struct({
+  /** The macOS memory pressure level; always `none` where the OS offers no such signal. */
+  memory: HostPressureLevel,
+  /** Runnable work waiting for a CPU, from the one-minute load average per CPU. */
+  cpu: HostPressureLevel,
+  /** Free space where T3 keeps its data and worktrees. */
+  disk: HostPressureLevel,
+  /** Free bytes on the fullest of those volumes, coarsely rounded; null when unreadable. */
+  diskFreeBytes: Schema.NullOr(NonNegativeInt),
+  severeSince: Schema.optionalKey(HostPressureSevereSince),
+});
+export type HostPressure = typeof HostPressure.Type;
+
+export const CALM_HOST_PRESSURE: HostPressure = {
+  memory: "none",
+  cpu: "none",
+  disk: "none",
+  diskFreeBytes: null,
+};
+
+const HOST_PRESSURE_RANK = { none: 0, elevated: 1, severe: 2 } as const;
+
+export function worstHostPressureLevel(pressure: HostPressure): HostPressureLevel {
+  return [pressure.memory, pressure.cpu, pressure.disk].reduce((worst, level) =>
+    HOST_PRESSURE_RANK[level] > HOST_PRESSURE_RANK[worst] ? level : worst,
+  );
+}
+
+export function severeHostPressureKinds(pressure: HostPressure): ReadonlyArray<HostPressureKind> {
+  return HOST_PRESSURE_KINDS.filter((kind) => pressure[kind] === "severe");
+}
+
 /** Whole-host capacity, independent of T3's process diagnostics. */
 export const HostResourcesSnapshot = Schema.Struct({
   sampledAt: NonNegativeInt,
@@ -13,6 +65,9 @@ export const HostResourcesSnapshot = Schema.Struct({
   cpuCount: NonNegativeInt,
   availableMemoryBytes: NonNegativeInt,
   totalMemoryBytes: NonNegativeInt,
+  /** Absent from older servers. */
+  diskFreeBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
 });
 export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
 
@@ -142,6 +197,13 @@ export const ResourceMonitorReadHistoryCommand = Schema.Struct({
 });
 export type ResourceMonitorReadHistoryCommand = typeof ResourceMonitorReadHistoryCommand.Type;
 
+export const ResourceMonitorMemoryPressureCommand = Schema.Struct({
+  version: Schema.Literal(RESOURCE_MONITOR_PROTOCOL_VERSION),
+  type: Schema.Literal("memoryPressure"),
+  requestId: TrimmedNonEmptyString,
+});
+export type ResourceMonitorMemoryPressureCommand = typeof ResourceMonitorMemoryPressureCommand.Type;
+
 export const ResourceMonitorShutdownCommand = Schema.Struct({
   version: Schema.Literal(RESOURCE_MONITOR_PROTOCOL_VERSION),
   type: Schema.Literal("shutdown"),
@@ -156,6 +218,7 @@ export const ResourceMonitorCommand = Schema.Union([
   ResourceMonitorSampleNowCommand,
   ResourceMonitorProcessTableCommand,
   ResourceMonitorReadHistoryCommand,
+  ResourceMonitorMemoryPressureCommand,
   ResourceMonitorShutdownCommand,
 ]);
 export type ResourceMonitorCommand = typeof ResourceMonitorCommand.Type;
@@ -210,6 +273,15 @@ export const ResourceMonitorHistoryChunkEvent = Schema.Struct({
 });
 export type ResourceMonitorHistoryChunkEvent = typeof ResourceMonitorHistoryChunkEvent.Type;
 
+export const ResourceMonitorMemoryPressureEvent = Schema.Struct({
+  version: Schema.Literal(RESOURCE_MONITOR_PROTOCOL_VERSION),
+  type: Schema.Literal("memoryPressure"),
+  requestId: TrimmedNonEmptyString,
+  /** macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical. */
+  level: Schema.NullOr(PositiveInt),
+});
+export type ResourceMonitorMemoryPressureEvent = typeof ResourceMonitorMemoryPressureEvent.Type;
+
 export const ResourceMonitorErrorEvent = Schema.Struct({
   version: Schema.Literal(RESOURCE_MONITOR_PROTOCOL_VERSION),
   type: Schema.Literal("error"),
@@ -224,6 +296,7 @@ export const ResourceMonitorEvent = Schema.Union([
   ResourceMonitorSnapshotEvent,
   ResourceMonitorProcessTableEvent,
   ResourceMonitorHistoryChunkEvent,
+  ResourceMonitorMemoryPressureEvent,
   ResourceMonitorErrorEvent,
 ]);
 export type ResourceMonitorEvent = typeof ResourceMonitorEvent.Type;

@@ -240,6 +240,7 @@ export const make = Effect.gen(function* () {
       threadSnooze: true,
       environmentThemes: true,
       usageLimitSources: true,
+      hostPressure: true,
       usagePriceOverrides: true,
       usageModelAliases: true,
       threadPinning: true,
