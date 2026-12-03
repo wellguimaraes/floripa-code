@@ -373,6 +373,7 @@ import {
   getComposerPromptInjectionState,
   getComposerProviderState,
 } from "./chat/composerProviderState";
+import { cycleThreadTerminal } from "../lib/cycleThreadTerminal";
 import { confirmTerminalClose, isTerminalCloseConfirmPending } from "../lib/terminalCloseConfirm";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isRightPanelFocused } from "../lib/rightPanelFocus";
@@ -7612,10 +7613,25 @@ export default function ChatView(props: ChatViewProps) {
       composerFocus: document.activeElement?.getAttribute("data-testid") === "composer-editor",
       draftThreadRoute: routeKind === "draft",
       turnRunning: phase === "running",
+      // A queued-message edit or a question's answer owns the composer even when its text is empty.
+      composerEmpty:
+        editingQueuedRun === null &&
+        pendingUserInputs.length === 0 &&
+        !composerHasNonPromptContent &&
+        promptRef.current.trim().length === 0,
       isWeb: !isElectron,
       isDesktop: isElectron,
     }),
-    [composerRef, previewPanelOpen, terminalPanelOpen, routeKind, phase],
+    [
+      composerRef,
+      previewPanelOpen,
+      terminalPanelOpen,
+      routeKind,
+      phase,
+      editingQueuedRun,
+      pendingUserInputs,
+      composerHasNonPromptContent,
+    ],
   );
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
@@ -7832,6 +7848,17 @@ export default function ChatView(props: ChatViewProps) {
         event.stopPropagation();
         if (activeRightPanelSurface?.kind !== "terminal") return;
         requestClosePanelTerminal(activeRightPanelSurface.activeTerminalId);
+        return;
+      }
+
+      if (command === "terminal.previous" || command === "terminal.next") {
+        if (terminalFocusOwner === null) return;
+        // A focused terminal swallows the chord even with one terminal, so the shell never reads it.
+        event.preventDefault();
+        event.stopPropagation();
+        if (activeThreadRef) {
+          cycleThreadTerminal(activeThreadRef, command === "terminal.next" ? "next" : "previous");
+        }
         return;
       }
 

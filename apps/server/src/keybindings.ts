@@ -596,7 +596,11 @@ const make = Effect.gen(function* () {
         if (
           replaces !== true &&
           customConfig.some((entry) => isSameKeybindingRule(entry, alongside)) &&
-          !customConfig.some((entry) => hasSameShortcutContext(entry, rule))
+          !customConfig.some(
+            (entry) =>
+              hasSameShortcutContext(entry, rule) ||
+              isSameKeybindingRule(entry, { ...rule, when: "false" }),
+          )
         ) {
           missingDefaults.push(rule);
         }
@@ -731,22 +735,29 @@ const make = Effect.gen(function* () {
           const customConfig = yield* loadWritableCustomKeybindingsConfig();
           const rule = keybindingRuleFromUpsertInput(input);
           const replaceTarget = replaceTargetFromUpsertInput(input);
-          const nextConfig = [
-            ...customConfig.filter((entry) => {
-              if (replaceTarget) {
-                return (
-                  !isSameKeybindingRule(entry, replaceTarget) && !isSameKeybindingRule(entry, rule)
-                );
-              }
-              return !isSameKeybindingRule(entry, rule);
-            }),
+          // Unassigning one default of a command that only had defaults would
+          // drop its other defaults, since any custom rule overrides them all.
+          const siblingDefaults =
+            rule.when === "false" &&
+            replaceTarget &&
+            !customConfig.some((entry) => entry.command === rule.command)
+              ? DEFAULT_KEYBINDINGS.filter(
+                  (entry) =>
+                    entry.command === rule.command && !isSameKeybindingRule(entry, replaceTarget),
+                )
+              : [];
+          const retainedConfig = customConfig.filter(
+            (entry) =>
+              (!replaceTarget || !isSameKeybindingRule(entry, replaceTarget)) &&
+              !isSameKeybindingRule(entry, rule),
+          );
+          const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - siblingDefaults.length - 1);
+          const cappedConfig = [
+            ...siblingDefaults,
+            ...(availableSlots > 0 ? retainedConfig.slice(-availableSlots) : []),
             rule,
           ];
-          const cappedConfig =
-            nextConfig.length > MAX_KEYBINDINGS_COUNT
-              ? nextConfig.slice(-MAX_KEYBINDINGS_COUNT)
-              : nextConfig;
-          if (nextConfig.length > MAX_KEYBINDINGS_COUNT) {
+          if (retainedConfig.length > availableSlots) {
             yield* Effect.logWarning("truncating keybindings config to max entries", {
               path: keybindingsConfigPath,
               maxEntries: MAX_KEYBINDINGS_COUNT,

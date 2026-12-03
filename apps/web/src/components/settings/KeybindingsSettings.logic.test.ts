@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
 
 import {
+  activeShortcutsByCommand,
   buildKeybindingRows,
   buildKeybindingCommandOptions,
   buildWhenVariableOptions,
@@ -18,6 +22,39 @@ import {
 } from "./KeybindingsSettings.logic";
 
 describe("KeybindingsSettings.logic", () => {
+  it("lists only shortcuts not shadowed by later unconditional or matching conditions", () => {
+    const bindings = compileResolvedKeybindingsConfig([
+      { command: "sidebar.toggle", key: "mod+b" },
+      { command: "terminal.toggle", key: "meta+b", when: "true" },
+      { command: "chat.new", key: "mod+n", when: "terminalFocus" },
+      { command: "terminal.new", key: "mod+n", when: "(terminalFocus)" },
+      { command: "chat.new", key: "mod+j" },
+      { command: "terminal.toggle", key: "mod+j", when: "terminalFocus" },
+      { command: "chat.new", key: "mod+k", when: "!terminalFocus" },
+      { command: "terminal.toggle", key: "mod+k", when: "terminalFocus" },
+      { command: "chat.new", key: "mod+l", when: "terminalFocus" },
+      { command: "terminal.toggle", key: "mod+l" },
+      { command: "terminal.split", key: "mod+u", when: "false" },
+    ]);
+    const mac = activeShortcutsByCommand(bindings, "MacIntel");
+    expect(mac.get("sidebar.toggle")).toBeUndefined();
+    expect(mac.get("terminal.split")).toBeUndefined();
+    expect(mac.get("chat.new")).toEqual([
+      { label: "⌘J", when: "" },
+      { label: "⌘K", when: "!terminalFocus" },
+    ]);
+    expect(mac.get("terminal.new")).toEqual([{ label: "⌘N", when: "terminalFocus" }]);
+    expect(mac.get("terminal.toggle")?.map((shortcut) => shortcut.label)).toEqual([
+      "⌘B",
+      "⌘J",
+      "⌘K",
+      "⌘L",
+    ]);
+    expect(activeShortcutsByCommand(bindings, "Win32").get("sidebar.toggle")).toEqual([
+      { label: "Ctrl+B", when: "" },
+    ]);
+  });
+
   it("lists composer, provider, and pull request commands with editable defaults", () => {
     const rows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, "");
     for (const command of [
@@ -420,6 +457,12 @@ describe("KeybindingsSettings.logic", () => {
     );
 
     expect(rows[0]?.conflicts).toEqual(["Chat: New Local"]);
+    const disabledRows = buildKeybindingRows(
+      [rows[0]!.binding, { ...rows[1]!.binding, whenAst: { type: "identifier", name: "false" } }],
+      "",
+    );
+    expect(disabledRows.map((row) => row.conflicts)).toEqual([[], []]);
+
     expect(
       keybindingConflictLabels(rows, {
         rowId: rows[0]?.id ?? "",

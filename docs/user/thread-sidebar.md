@@ -216,7 +216,9 @@ you last picked for a query ranks higher when you type that query again.
 Threads whose messages contain all your words (yours and final agent
 responses) appear below, under **In messages**, and open at the matching
 message. Message search needs at least one word of three or more letters, or two
-for Chinese, Japanese, and Korean. Typing in the palette also searches the
+for Chinese, Japanese, and Korean. Put a search in double quotes, such as
+`"missing position files"`, to find only titles and messages that hold those
+words together, exactly as typed. Typing in the palette also searches the
 options inside its submenus.
 
 Use **Settings → Keybindings** to find or customize shortcuts for searching files

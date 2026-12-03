@@ -11,7 +11,7 @@ import {
   parseKeybindingWhenExpression,
 } from "@t3tools/shared/keybindings";
 
-import { shortcutKeyFromEvent } from "../../keybindings";
+import { formatShortcutLabel, shortcutConflictKey, shortcutKeyFromEvent } from "../../keybindings";
 import { isMacPlatform } from "../../lib/utils";
 import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
 
@@ -53,6 +53,7 @@ export interface KeybindingRow {
   readonly key: string;
   readonly when: string;
   readonly source: KeybindingSource;
+  readonly isUnassigned: boolean;
   readonly defaultKey: string | null;
   readonly defaultWhen: string;
   readonly binding: ResolvedKeybindingRule;
@@ -65,6 +66,7 @@ export type KeybindingCommandOption = KeybindingCommand;
 const CORE_WHEN_VARIABLES = [
   "terminalFocus",
   "terminalOpen",
+  "composerEmpty",
   "isWeb",
   "isDesktop",
   "true",
@@ -167,6 +169,13 @@ function defaultBindingForBinding(
         shortcutToKeybindingInput(entry.shortcut) === bindingKey &&
         whenAstToExpression(entry.whenAst) === bindingWhen,
     ) ??
+    (bindingWhen === "false"
+      ? DEFAULT_RESOLVED_KEYBINDINGS.find(
+          (entry) =>
+            entry.command === binding.command &&
+            shortcutToKeybindingInput(entry.shortcut) === bindingKey,
+        )
+      : undefined) ??
     DEFAULT_RESOLVED_KEYBINDINGS.find(
       (entry) =>
         entry.command === binding.command && whenAstToExpression(entry.whenAst) === bindingWhen,
@@ -180,6 +189,7 @@ function keybindingRowId(command: KeybindingCommand, key: string, when: string):
 }
 
 function conflictsWithWhen(leftWhen: string, rightWhen: string): boolean {
+  if (leftWhen === "false" || rightWhen === "false") return false;
   return leftWhen.length === 0 || rightWhen.length === 0 || leftWhen === rightWhen;
 }
 
@@ -248,6 +258,38 @@ export function groupKeybindingRows(
   });
 }
 
+export interface ActiveCommandShortcut {
+  readonly label: string;
+  readonly when: string;
+}
+
+/**
+ * Shortcuts each command still answers to, for the command picker. A later
+ * binding on the same keys shadows an earlier one when it has no condition or
+ * the same condition; distinct conditions may still apply in other contexts.
+ */
+export function activeShortcutsByCommand(
+  keybindings: ResolvedKeybindingsConfig,
+  platform = navigator.platform,
+): ReadonlyMap<KeybindingCommand, ReadonlyArray<ActiveCommandShortcut>> {
+  const active = new Map<KeybindingCommand, ActiveCommandShortcut[]>();
+  const laterBindings = new Set<string>();
+  for (let index = keybindings.length - 1; index >= 0; index--) {
+    const binding = keybindings[index]!;
+    const when = whenAstToExpression(binding.whenAst);
+    if (when === "false") continue;
+    const key = shortcutConflictKey(binding.shortcut, platform);
+    const conditionKey = `${key}:${when === "true" ? "" : when}`;
+    if (!laterBindings.has(`${key}:`) && !laterBindings.has(conditionKey)) {
+      const shortcuts = active.get(binding.command) ?? [];
+      shortcuts.unshift({ label: formatShortcutLabel(binding.shortcut, platform), when });
+      active.set(binding.command, shortcuts);
+    }
+    laterBindings.add(conditionKey);
+  }
+  return active;
+}
+
 export function buildKeybindingRows(
   keybindings: ResolvedKeybindingsConfig,
   query: string,
@@ -263,6 +305,10 @@ export function buildKeybindingRows(
       key,
       when,
       source: sourceForBinding(binding),
+      isUnassigned:
+        when === "false" &&
+        defaultBinding !== undefined &&
+        key === shortcutToKeybindingInput(defaultBinding.shortcut),
       defaultKey: defaultBinding ? shortcutToKeybindingInput(defaultBinding.shortcut) : null,
       defaultWhen: whenAstToExpression(defaultBinding?.whenAst),
       binding,
