@@ -482,6 +482,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["composer rich text tiptap bold italic markdown styled wysiwyg"],
   },
   {
+    id: "prompt-suggestions",
+    title: "Suggest next prompt",
+    to: "/settings/general",
+    scope: "environment-defaults",
+    searchTerms: ["predict next message tab autocomplete composer claude codex tokens usage"],
+  },
+  {
     id: "composer-collapse",
     title: "Collapse composer on scroll",
     to: "/settings/general",

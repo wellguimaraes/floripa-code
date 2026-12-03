@@ -657,6 +657,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       ...(settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled
         ? ["Rich text composer"]
         : []),
+      ...(settings.promptSuggestionsEnabled !== DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled
+        ? ["Suggest next prompt"]
+        : []),
       ...(settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? ["Send shortcut"] : []),
       ...(settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior
         ? ["Follow-up behavior"]
@@ -749,6 +752,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.composerChipAttachmentRemoval,
       settings.composerCollapseOnScroll,
       settings.composerRichTextEnabled,
+      settings.promptSuggestionsEnabled,
       settings.sendShortcut,
       settings.followUpBehavior,
       settings.addProjectBaseDirectory,
@@ -880,6 +884,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
       composerCollapseOnScroll: DEFAULT_UNIFIED_SETTINGS.composerCollapseOnScroll,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
+      promptSuggestionsEnabled: DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       contextWindowMeterEnabled: DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled,
@@ -3044,6 +3049,36 @@ export function GeneralSettingsPanel() {
                 updateSettings({ composerRichTextEnabled: Boolean(checked) })
               }
               aria-label="Rich text composer"
+            />
+          }
+        />
+
+        <SettingsRow
+          serverScoped
+          settingKeys={["promptSuggestionsEnabled"]}
+          {...searchableSetting("prompt-suggestions")}
+          description="After a Claude or Codex turn completes, the empty composer shows a predicted next message. Press Tab to fill it in. Each suggestion is one extra model request on the thread's own provider and model, so it uses a little of your plan's usage. Off by default. Codex follows a change at once; open Claude threads follow it after they restart."
+          resetAction={
+            settings.promptSuggestionsEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled ? (
+              <SettingResetButton
+                label="suggest next prompt"
+                onClick={() =>
+                  updateSettings({
+                    promptSuggestionsEnabled: DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["promptSuggestionsEnabled"]}
+              checked={settings.promptSuggestionsEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
+              }
+              aria-label="Suggest next prompt"
             />
           }
         />

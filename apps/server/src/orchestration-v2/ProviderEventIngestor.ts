@@ -635,6 +635,9 @@ export const layer: Layer.Layer<
                 nodeId: input.event.runtimeRequest.nodeId,
               }),
             ];
+          case "prompt_suggestion.updated":
+            // The session manager serves prompt suggestions to clients before ingestion.
+            return [];
           case "plan.updated": {
             const occurredAt = yield* DateTime.now;
             const plan = input.event.plan;
