@@ -493,6 +493,7 @@ export const CHILD_PULL_REQUEST_REPORT_NEXT =
 
 export const CreatePullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
+  headBranch: Schema.String,
   created: Schema.Boolean.annotate({
     description: "False when the branch already had an open PR.",
   }),
@@ -557,8 +558,10 @@ const ListPullRequestsTool = Tool.make("pull_request_list", {
   .annotate(Tool.OpenWorld, true);
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
-  description: "Open a PR from this thread's pushed branch and link it, or return its open PR.",
+  description:
+    "Open a PR from this thread's pushed branch, or `head` when you work in another worktree, and link it, or return its open PR.",
   parameters: Schema.Struct({
+    head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),
