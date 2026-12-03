@@ -162,6 +162,8 @@ interface RightPanelTabsProps {
   /** Tabs are draggable only when the owner can persist the new order. */
   onMoveSurface?: (surfaceId: string, toIndex: number) => void;
   onCopyFilePath: (relativePath: string) => void;
+  /** Opens a new browser tab beside a browser surface, copying its page and settings. */
+  onDuplicateBrowser?: (surface: RightPanelSurface) => void;
   onAddBrowser: () => void;
   /**
    * Separate from `onAddBrowser` on purpose: that one is passed directly as a
@@ -245,6 +247,7 @@ type PullRequestTabMenuAction = "pr-copy-link" | "pr-open" | "pr-watch" | "pr-un
 type TabContextMenuAction =
   | "rename"
   | "copy-path"
+  | "duplicate"
   | "toggle-mute"
   | "toggle-restart-on-restore"
   | PullRequestTabMenuAction
@@ -1409,6 +1412,11 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         : null;
       const menuMuted = menuOverlay?.audioMuted ?? false;
       if (surface.kind === "preview") {
+        items.push({
+          id: "duplicate",
+          label: "Duplicate",
+          disabled: !props.browserAvailable || !menuPreviewTabId || !props.onDuplicateBrowser,
+        });
         // Not gated on audibility: silencing a quiet tab ahead of time is the
         // point, so the item is offered whenever the tab is mutable at all.
         items.push({
@@ -1469,6 +1477,9 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           if (surface.kind === "file" && surface.attachment === undefined) {
             props.onCopyFilePath(surface.relativePath);
           }
+          break;
+        case "duplicate":
+          props.onDuplicateBrowser?.(surface);
           break;
         case "toggle-mute": {
           // menuOverlay repeats the disabled gate above: the desktop tab must
