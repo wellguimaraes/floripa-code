@@ -31,6 +31,11 @@ then copy. Cmd+A on macOS and Ctrl+Shift+A elsewhere select the same output.
 Ctrl+A still moves to the beginning of shell input on Windows and Linux.
 Jump to latest in the context menu returns to the current output.
 
+While a terminal is focused, use `Cmd+Shift+]` for the next terminal and `Cmd+Shift+[` for
+the previous one on macOS. On Windows and Linux, use `Ctrl+Alt+]` and `Ctrl+Alt+[`. Cycling
+wraps through the right panel's terminal tabs and split panes. Rebind these shortcuts in
+**Settings → Keybindings**.
+
 ## Commands that restart
 
 A terminal that runs a command, such as a project script, can run it again when

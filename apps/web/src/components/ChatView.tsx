@@ -373,6 +373,7 @@ import {
   getComposerPromptInjectionState,
   getComposerProviderState,
 } from "./chat/composerProviderState";
+import { cycleThreadTerminal } from "../lib/cycleThreadTerminal";
 import { confirmTerminalClose, isTerminalCloseConfirmPending } from "../lib/terminalCloseConfirm";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isRightPanelFocused } from "../lib/rightPanelFocus";
@@ -7838,6 +7839,17 @@ export default function ChatView(props: ChatViewProps) {
         event.stopPropagation();
         if (activeRightPanelSurface?.kind !== "terminal") return;
         requestClosePanelTerminal(activeRightPanelSurface.activeTerminalId);
+        return;
+      }
+
+      if (command === "terminal.previous" || command === "terminal.next") {
+        if (terminalFocusOwner === null) return;
+        // A focused terminal swallows the chord even with one terminal, so the shell never reads it.
+        event.preventDefault();
+        event.stopPropagation();
+        if (activeThreadRef) {
+          cycleThreadTerminal(activeThreadRef, command === "terminal.next" ? "next" : "previous");
+        }
         return;
       }
 
