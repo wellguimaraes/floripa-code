@@ -692,6 +692,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       ...(settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete
         ? ["Delete confirmation"]
         : []),
+      ...(settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose
+        ? ["Terminal close confirmation"]
+        : []),
       ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? ["Quit shortcut"] : []),
       ...(settings.composerChipAttachmentRemoval !==
       DEFAULT_UNIFIED_SETTINGS.composerChipAttachmentRemoval
@@ -724,6 +727,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.confirmWorldArchive,
       settings.worldRippleOnAgentFinish,
       settings.confirmThreadDelete,
+      settings.confirmTerminalClose,
       settings.confirmThreadUnpin,
       settings.composerChipAttachmentRemoval,
       settings.composerCollapseOnScroll,
@@ -889,6 +893,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmWorldArchive: DEFAULT_UNIFIED_SETTINGS.confirmWorldArchive,
       worldRippleOnAgentFinish: DEFAULT_UNIFIED_SETTINGS.worldRippleOnAgentFinish,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
+      confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
       composerChipAttachmentRemoval: DEFAULT_UNIFIED_SETTINGS.composerChipAttachmentRemoval,
@@ -3507,6 +3512,32 @@ export function GeneralSettingsPanel() {
                 updateSettings({ confirmThreadDelete: Boolean(checked) })
               }
               aria-label="Confirm thread deletion"
+            />
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("terminal-close-confirmation")}
+          description="Ask before closing terminals and stopping their running processes."
+          resetAction={
+            settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose ? (
+              <SettingResetButton
+                label="terminal close confirmation"
+                onClick={() =>
+                  updateSettings({
+                    confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.confirmTerminalClose}
+              onCheckedChange={(checked) =>
+                updateSettings({ confirmTerminalClose: Boolean(checked) })
+              }
+              aria-label="Confirm terminal closing"
             />
           }
         />
