@@ -351,7 +351,7 @@ it.effect.each(["child completion", "scheduled message", "user steering"] as con
             (event) =>
               event.type === "run.updated" &&
               event.payload.id === parent.id &&
-              event.payload.status === "waiting",
+              event.payload.status === "completed",
           );
           // Bash finishes before the pending status reads, as in the capture.
           yield* Queue.offer(sdkMessages, toolResult("build", false));
@@ -369,7 +369,7 @@ it.effect.each(["child completion", "scheduled message", "user steering"] as con
               (event) =>
                 event.type === "run.updated" &&
                 event.payload.id === queued.id &&
-                event.payload.status === "waiting",
+                event.payload.status === "completed",
             );
             const delivered =
               delivery === "child completion"
