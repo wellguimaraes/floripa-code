@@ -31,6 +31,11 @@ export const CodexAuthCallbackState = Schema.Union([
 ]);
 
 const SetupOperationId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+// Environments supply these and clients open them, so a `javascript:` URL would run as the client.
+export const SignInUrl = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(16_384),
+  Schema.isPattern(/^https?:\/\//i),
+);
 
 export const ProviderAuthMethod = Schema.Struct({
   id: SetupOperationId,

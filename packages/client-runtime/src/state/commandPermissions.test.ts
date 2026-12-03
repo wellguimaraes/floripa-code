@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   ThreadId,
@@ -83,6 +84,29 @@ describe("command permissions", () => {
         expect(registry.get(cleanup.permissionAtom(other))).toBe(false);
       }),
     ),
+  );
+
+  it.effect.each([WS_METHODS.providerMcpSignInStart, WS_METHODS.providerMcpSignInComplete])(
+    "requires the destination providers grant for %s",
+    (method) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const registry = yield* setup;
+          const signIn = createCommandPermissions(runtime, method);
+          registry.set(sessions(env), AsyncResult.success(grant(true)));
+          expect(registry.get(signIn.permissionAtom(env))).toBe(false);
+          registry.set(
+            sessions(env),
+            AsyncResult.success({
+              ...grant(true),
+              scopes: [AuthProvidersManageScope],
+              permissions: [AuthProvidersManageScope],
+            }),
+          );
+          expect(registry.get(signIn.permissionAtom(env))).toBe(true);
+          yield* signIn.authorize(registry, env);
+        }),
+      ),
   );
 
   it.effect("uses the target grant for both availability and execution", () =>
