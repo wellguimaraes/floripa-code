@@ -233,6 +233,7 @@ export const make = Effect.gen(function* () {
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
       worktreesDirectory: true,
+      ...(hostPlatform === "darwin" ? { fastWorktreeCheckout: true } : {}),
       threadRestartContinuation: true,
       restartContinuationOffer: true,
       projectSettingsOverrides: true,
