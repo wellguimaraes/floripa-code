@@ -152,6 +152,12 @@ const initRepoWithCommit = (
     return { initialBranch };
   });
 
+// For tests that build their own driver (which needs ServerConfig) next to the shared one.
+const layerTestWithServerConfig = Layer.mergeAll(
+  layerTest,
+  layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer)),
+);
+
 // Builds a driver that records the arguments of every Git command it spawns.
 const withRecordedGitArgs = Effect.fn("withRecordedGitArgs")(function* () {
   const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -575,10 +581,7 @@ describe("pull output beyond the output cap", () => {
         spawned.filter((args) => args.includes("status") || args.includes("--numstat")),
         [],
       );
-    }).pipe(
-      Effect.provide(layerTest),
-      Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer))),
-    ),
+    }).pipe(Effect.provide(layerTestWithServerConfig)),
   );
 
   it.effect("pulls into an unborn branch that tracks an unfetched upstream", () =>
@@ -1033,10 +1036,7 @@ it.effect("a remote status poll reads the upstream and remote names once", () =>
       spawned.filter((args) => args.length === 1 && args[0] === "remote"),
       1,
     );
-  }).pipe(
-    Effect.provide(layerTest),
-    Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer))),
-  ),
+  }).pipe(Effect.provide(layerTestWithServerConfig)),
 );
 
 it.effect("remote status of a repository without remotes skips remote lookups", () =>
@@ -1058,10 +1058,7 @@ it.effect("remote status of a repository without remotes skips remote lookups", 
     yield* git(remote, ["init", "--bare"]);
     yield* git(cwd, ["remote", "add", "origin", remote]);
     assert.isTrue((yield* driver.statusDetailsRemote(cwd)).hasPrimaryRemote);
-  }).pipe(
-    Effect.provide(layerTest),
-    Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer))),
-  ),
+  }).pipe(Effect.provide(layerTestWithServerConfig)),
 );
 
 it.effect("picks a free branch suffix from one branch listing", () =>
@@ -1084,10 +1081,7 @@ it.effect("picks a free branch suffix from one branch listing", () =>
       spawned.filter((args) => args.some((arg) => arg.startsWith("refs/heads/topic"))),
       [],
     );
-  }).pipe(
-    Effect.provide(layerTest),
-    Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer))),
-  ),
+  }).pipe(Effect.provide(layerTestWithServerConfig)),
 );
 
 it.effect("refuses exhausted automatic branch suffixes without changing branches", () =>
