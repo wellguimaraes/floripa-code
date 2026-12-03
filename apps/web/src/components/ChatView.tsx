@@ -4421,6 +4421,8 @@ export default function ChatView(props: ChatViewProps) {
         ...(canReuseBaseTerminal ? {} : { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS }),
         // The server types it once the shell is open, and can run it again on reopen.
         command: script.command,
+        // Sent either way, so a reused terminal drops an earlier action's choice.
+        stopOnSettle: script.stopOnSettle ?? false,
       };
 
       setTerminalLaunches((current) =>

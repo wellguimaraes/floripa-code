@@ -563,7 +563,7 @@ export const make = Effect.gen(function* () {
   // holding the worktree. Shells shared by the checkout close only when no
   // other unsettled thread works there, and never in the project's own
   // checkout. A terminal running a command (a dev server, an editor) stays for
-  // the user to close. Then the project's settle script runs in the thread's
+  // the user to close, unless its project action opted into stopOnSettle. Then the project's settle script runs in the thread's
   // own worktree; a thread in the shared checkout skips it, because other
   // threads may still be working there.
   const cleanUpSettledThread = Effect.fn("ThreadSettlementServiceV2.cleanUpSettledThread")(
@@ -571,7 +571,7 @@ export const make = Effect.gen(function* () {
       // A thread re-engaged before this event ran keeps its shells.
       const settled = yield* projections.getThread(threadId);
       if (settled.settledOverride !== "settled") return;
-      yield* terminals.closeIdle({ threadId });
+      yield* terminals.closeOnSettle({ threadId });
       const scope = yield* worktreeScopes.forThread(threadId);
       if (Option.isSome(scope) && !scope.value.projectCheckout) {
         const { scopeKey } = scope.value;
@@ -580,7 +580,7 @@ export const make = Effect.gen(function* () {
           threadId,
           ignoreSettled: true,
         });
-        if (!shared) yield* terminals.closeIdle({ threadId, scopeKey });
+        if (!shared) yield* terminals.closeOnSettle({ threadId, scopeKey });
       }
       const worktreePath = settled.worktreePath;
       if (worktreePath === null || !(yield* fileSystem.exists(worktreePath))) return;

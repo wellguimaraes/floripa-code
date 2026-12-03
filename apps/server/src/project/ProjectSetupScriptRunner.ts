@@ -407,6 +407,7 @@ export const make = Effect.gen(function* () {
         threadId: input.threadId,
         scopeKey,
         terminalId,
+        stopOnSettle: script.stopOnSettle ?? false,
         cwd,
         worktreePath: input.worktreePath,
         // Setup may run before a terminal client attaches to answer color probes.
