@@ -89,6 +89,15 @@ can still be started by you. Invoke those one per message: Claude directly runs
 only the last named skill and may try to start earlier ones through its Skill
 tool, which refuses skills reserved for manual invocation.
 
+## Sign in to an MCP server
+
+When an MCP server you added to Claude needs you to sign in, the thread shows a notice with
+**Sign in**, once per session. Approve access on the page it opens. Your browser then goes to a page
+that may not load, especially when Claude runs on another machine: copy that page's address, paste
+it into Floripa Code, and choose **Finish sign-in**. Claude keeps the sign-in and reconnects the
+server. Connectors you added on claude.ai are signed in on claude.ai, so Floripa Code doesn't ask
+about them. Signing in needs permission to manage providers.
+
 ## OpenRouter
 
 Create a Claude instance with its own config directory, such as
