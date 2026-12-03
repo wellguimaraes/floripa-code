@@ -74,6 +74,15 @@ protection takes effect at once. The server's protection from the kernel's
 out-of-memory killer takes effect after `t3 service restart`. `t3 service status` reports whether
 the protection is in place, and `t3 service protect --undo` removes it.
 
+## Machine load warnings
+
+When a machine is in trouble, the sidebar says so: **Memory is slowing agents
+down** (macOS only, and it can happen before memory runs out), **Almost out of
+disk space** (where Floripa Code keeps its data and worktrees), or **Machine
+overloaded** (work waiting for a CPU). A machine that is merely busy shows
+nothing. With several machines in trouble, one notice covers them all. Agents
+can read the same load from `t3_environment_read`.
+
 ## Troubleshooting
 
 Start with `t3 service status` on the host. It prints the log path and, on Linux,
