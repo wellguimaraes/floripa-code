@@ -82,6 +82,7 @@ import Migration0065 from "./Migrations/065_ThreadMessageSearch.ts";
 import Migration0066 from "./Migrations/066_CommandReadIndexes.ts";
 import Migration0067 from "./Migrations/067_TurnItemTypeStatusIndex.ts";
 import Migration0068 from "./Migrations/068_TurnItemMessageOrdinalIndex.ts";
+import Migration0069 from "./Migrations/069_TurnStartReadIndexes.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -164,6 +165,7 @@ export const migrationEntries = [
   [66, "CommandReadIndexes", Migration0066],
   [67, "TurnItemTypeStatusIndex", Migration0067],
   [68, "TurnItemMessageOrdinalIndex", Migration0068],
+  [69, "TurnStartReadIndexes", Migration0069],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
