@@ -157,7 +157,7 @@ it.effect("parks automatic pull until activation without delaying command readin
           ),
         }),
         Layer.mock(GitVcsDriver.GitVcsDriver)({
-          statusDetails: (root) =>
+          statusDetailsRemote: (root) =>
             Deferred.succeed(statusCalled, root).pipe(
               Effect.andThen(Effect.never),
               Effect.onInterrupt(() => Deferred.succeed(statusInterrupted, undefined)),
@@ -178,7 +178,7 @@ it.effect("parks automatic pull until activation without delaying command readin
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         yield* startup.markHttpListening;
 
-        // A reverted, awaited pull reaches statusDetails instead of prepareTrial.
+        // A reverted, awaited pull reaches statusDetailsRemote instead of prepareTrial.
         // Race the two receipts so that regression fails without a timeout.
         yield* Effect.raceFirst(Deferred.await(prepared), Deferred.await(statusCalled));
         expect(yield* Deferred.isDone(activation)).toBe(false);
@@ -188,7 +188,7 @@ it.effect("parks automatic pull until activation without delaying command readin
         yield* Deferred.succeed(commitTrial, undefined);
         yield* Deferred.await(activation);
         expect(yield* Deferred.await(statusCalled)).toBe(cwd);
-        // statusDetails can never finish; readiness must not depend on it.
+        // statusDetailsRemote can never finish; readiness must not depend on it.
         yield* startup.awaitCommandReady;
       }).pipe(
         Effect.provide(
