@@ -6749,6 +6749,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               message,
               toolResult.tool_use_id,
             );
+            // Claude answers Stop with a user-rejected error for each running
+            // tool. The rejection marks stopped work; an ordinary error that
+            // arrives after Stop still failed.
+            const stopped =
+              toolNonExecutionKind === "user-rejected" &&
+              (yield* Ref.get(interruptedTurns)).has(context.providerTurnId);
             const artifacts = buildToolCallArtifacts({
               context,
               nativeItemId: toolCall.nativeItemId,
@@ -6765,7 +6771,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 toolNonExecutionKind === "cancelled"
                   ? "cancelled"
                   : isClaudeToolResultError(toolResult)
-                    ? "failed"
+                    ? stopped
+                      ? "interrupted"
+                      : "failed"
                     : "completed",
               ...(toolNonExecutionKind === undefined ? {} : { toolNonExecutionKind }),
               startedAt: toolCall.startedAt,

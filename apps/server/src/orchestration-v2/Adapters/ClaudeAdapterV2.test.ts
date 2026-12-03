@@ -3188,6 +3188,108 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("shows tools running at Stop as stopped, not failed", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let acknowledge = Effect.void;
+        const harness = yield* makeWakeHarnessWithOptions({
+          interrupt: Effect.suspend(() => acknowledge),
+          close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-stopped-tools"),
+            text: "Work until stopped",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "assistant",
+            uuid: "00000000-0000-4000-8000-000000000618",
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              id: "msg_running_bash",
+              model: "claude-sonnet-4-6",
+              type: "message",
+              role: "assistant",
+              content: [
+                {
+                  type: "tool_use",
+                  id: "tool-running-bash",
+                  name: "Bash",
+                  input: { command: "sleep 60" },
+                },
+                {
+                  type: "tool_use",
+                  id: "tool-failed-bash",
+                  name: "Bash",
+                  input: { command: "exit 1" },
+                },
+              ],
+              stop_reason: "tool_use",
+              stop_sequence: null,
+              usage: { input_tokens: 1, output_tokens: 1 },
+            },
+          }),
+        );
+        // Real Claude answers Stop with an error result for the running tool.
+        acknowledge = harness.offerAndWait(
+          claudeSdkFrame({
+            type: "user",
+            uuid: "00000000-0000-4000-8000-000000000619",
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: "tool-running-bash",
+                  is_error: true,
+                  content: "The user doesn't want to proceed with this tool use.",
+                },
+                {
+                  type: "tool_result",
+                  tool_use_id: "tool-failed-bash",
+                  is_error: true,
+                  content: "Process exited with code 1",
+                },
+              ],
+            },
+            tool_result_meta: [{ id: "tool-running-bash", non_execution_kind: "user-rejected" }],
+          }),
+        );
+        yield* harness.runtime.interruptTurn({
+          providerThread: harness.providerThread,
+          providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: "turn:attempt-claude-stopped-tools",
+          }),
+        });
+        assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "interrupted");
+        const toolStatus = (nativeId: string) => {
+          const event = harness.events.findLast(
+            (candidate) =>
+              candidate.type === "turn_item.updated" &&
+              candidate.turnItem.nativeItemRef?.nativeId === nativeId,
+          );
+          return event?.type === "turn_item.updated" ? event.turnItem.status : undefined;
+        };
+        assert.equal(toolStatus("tool-running-bash"), "interrupted");
+        assert.equal(toolStatus("tool-failed-bash"), "failed");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { recovered: false, expected: "Claude usage limit reached" },
     { recovered: true, expected: "Claude gave up after repeated API errors" },
