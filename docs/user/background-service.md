@@ -83,6 +83,12 @@ overloaded** (work waiting for a CPU). A machine that is merely busy shows
 nothing. With several machines in trouble, one notice covers them all. Agents
 can read the same load from `t3_environment_read`.
 
+Hide the notice with its close button, or pick until it clears, for an hour, or
+until tomorrow from its popover. Hiding lasts only in that browser or app, and a
+different problem always shows. A notice hidden until the problem clears shows
+again if the problem comes back later, or if nothing was connected to that
+machine for a while.
+
 ## Troubleshooting
 
 Start with `t3 service status` on the host. It prints the log path and, on Linux,

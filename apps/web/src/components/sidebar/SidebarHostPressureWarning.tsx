@@ -1,38 +1,51 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  canHideHostPressureUntilClear,
+  type HostPressureHide,
+  HostPressureDismissals,
+  hideHostPressure,
+  shownHostPressureKinds,
+} from "@t3tools/client-runtime/host-pressure-dismissals";
+import {
   type EnvironmentId,
   HOST_PRESSURE_KINDS,
   type HostPressure,
   type HostPressureKind,
-  severeHostPressureKinds,
 } from "@t3tools/contracts";
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { memo } from "react";
 
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
 import { useServerConfigs } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 
 type Strained = {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly pressure: HostPressure;
-  /** Severe kinds, most actionable first. */
+  /** Severe kinds this device has not hidden, most actionable first. */
   readonly kinds: ReadonlyArray<HostPressureKind>;
 };
+
+const DISMISSALS_KEY = "floripacode:host-pressure-dismissals:v1";
 
 /** Only severe pressure earns a warning: a machine that is merely busy is working as intended. */
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
   const configs = useServerConfigs();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const [dismissals, setDismissals] = useLocalStorage(DISMISSALS_KEY, [], HostPressureDismissals);
+  // A timed hide ends on the minute it is due.
+  const now = Date.parse(`${useNowMinute()}:00Z`);
   const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
     const pressure = config.hostPressure;
     // A disconnected machine's last sample is stale, not a current warning.
     const connected = presentations.get(environmentId)?.connection.phase === "connected";
     if (!connected || pressure === undefined) return [];
-    const kinds = severeHostPressureKinds(pressure);
+    const kinds = shownHostPressureKinds(dismissals, { environmentId, pressure }, now);
     return kinds.length > 0
       ? [{ environmentId, label: config.environment.label, pressure, kinds }]
       : [];
@@ -40,35 +53,53 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   if (strained.length === 0) return null;
   const only = strained.length === 1 ? strained[0]! : null;
   // One notice however many machines are strained, so the sidebar never fills with warnings.
-  const pillTitle =
-    only === null
-      ? machinesTitle(strained)
-      : kindTitle(only.kinds[0]!, configs.size > 1 ? only.label : null);
+  const pillTitle = only === null ? machinesTitle(strained) : kindTitle(only.kinds[0]!, only.label);
+  // The click time, not the minute tick, so an hour is a full hour.
+  const hide = (choice: HostPressureHide) =>
+    setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
+  const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
     <Popover>
-      <PopoverTrigger
-        render={
+      <div className="group/host-pressure relative shrink-0">
+        <PopoverTrigger
+          render={
+            <Button
+              variant="warning-outline"
+              size="compact"
+              data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
+              className="w-full justify-start"
+            />
+          }
+        >
+          <TriangleAlertIcon />
+          <span className="mr-5 min-w-0 truncate">{pillTitle}</span>
+        </PopoverTrigger>
+        {/* The popover still offers every duration. */}
+        <span className="absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100">
           <Button
-            variant="warning-outline"
-            size="compact"
-            data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
-            className="w-full shrink-0 justify-start"
-          />
-        }
-      >
-        <TriangleAlertIcon />
-        <span className="min-w-0 truncate">{pillTitle}</span>
-      </PopoverTrigger>
+            variant="ghost-warning"
+            size="icon-tiny"
+            aria-label="Dismiss notice"
+            onClick={() => hide(canHideUntilClear ? "untilClear" : "hour")}
+          >
+            <XIcon className="size-3" />
+          </Button>
+        </span>
+      </div>
       <PopoverPopup side="top" align="start" padding="compact">
         {only === null ? (
           <MachinesDetails strained={strained} />
         ) : (
-          <KindExplanations
-            kinds={only.kinds}
-            pressure={only.pressure}
-            machineName={configs.size > 1 ? only.label : null}
-          />
+          <KindExplanations kinds={only.kinds} pressure={only.pressure} machineName={only.label} />
         )}
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-2 text-xs">
+          <span className="text-muted-foreground">Dismiss notice</span>
+          {canHideUntilClear ? (
+            <InlineButton onClick={() => hide("untilClear")}>Until it clears</InlineButton>
+          ) : null}
+          <InlineButton onClick={() => hide("hour")}>For 1 hour</InlineButton>
+          <InlineButton onClick={() => hide("tomorrow")}>Until tomorrow</InlineButton>
+        </div>
       </PopoverPopup>
     </Popover>
   );
