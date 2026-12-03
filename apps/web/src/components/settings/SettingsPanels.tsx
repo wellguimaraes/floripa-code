@@ -34,6 +34,7 @@ import {
   MIN_PANEL_ANIMATION_DURATION_MS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   type ResponseStreamingMode,
+  ToolCallVisibility,
   MIN_TERMINAL_FONT_SIZE,
   type QuitConfirmationMode,
   type ComposerChipAttachmentRemoval,
@@ -196,6 +197,15 @@ const TIMESTAMP_FORMAT_LABELS = {
   "12-hour": "12-hour",
   "24-hour": "24-hour",
 } as const;
+
+const TOOL_CALL_VISIBILITY_LABELS: Record<ToolCallVisibility, string> = {
+  showAll: "Show all",
+  hideSuccessful: "Hide successful",
+  hideAll: "Hide all",
+  zen: "Zen",
+};
+
+const isToolCallVisibility = Schema.is(ToolCallVisibility);
 
 const CHAT_WIDTH_LABELS: Record<ChatWidth, string> = {
   comfortable: "Comfortable",
@@ -560,6 +570,9 @@ export function useSettingsRestore(onRestored?: () => void) {
         ? ["Terminal colors"]
         : []),
       ...(settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ? ["Chat width"] : []),
+      ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
+        ? ["Tool calls in chat"]
+        : []),
       ...(settings.panelAnimationDurationMs !== DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs
         ? ["Panel animations"]
         : []),
@@ -644,6 +657,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       ...(settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled
         ? ["Rich text composer"]
         : []),
+      ...(settings.promptSuggestionsEnabled !== DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled
+        ? ["Suggest next prompt"]
+        : []),
       ...(settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? ["Send shortcut"] : []),
       ...(settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior
         ? ["Follow-up behavior"]
@@ -724,6 +740,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.diffColorScheme,
       settings.terminalTheme,
       settings.chatWidth,
+      settings.toolCallVisibility,
       settings.enableAgentBrowserAccess,
       settings.confirmQuit,
       settings.confirmThreadArchive,
@@ -735,6 +752,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.composerChipAttachmentRemoval,
       settings.composerCollapseOnScroll,
       settings.composerRichTextEnabled,
+      settings.promptSuggestionsEnabled,
       settings.sendShortcut,
       settings.followUpBehavior,
       settings.addProjectBaseDirectory,
@@ -852,6 +870,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
       terminalTheme: DEFAULT_UNIFIED_SETTINGS.terminalTheme,
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
+      toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
@@ -865,6 +884,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
       composerCollapseOnScroll: DEFAULT_UNIFIED_SETTINGS.composerCollapseOnScroll,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
+      promptSuggestionsEnabled: DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       contextWindowMeterEnabled: DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled,
@@ -1469,6 +1489,46 @@ export function AppearanceSettingsPanel() {
                   <SelectItem value="comfortable">Comfortable (default)</SelectItem>
                   <SelectItem value="wide">Wide</SelectItem>
                   <SelectItem value="full">Full</SelectItem>
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("tool-call-visibility")}
+          description="Hide the commands, edits, and searches agents run, so a thread reads like a conversation. Hide successful keeps calls that fail. Zen also hides the agent's in-between messages and shows only final answers. Approvals, questions, and errors always show."
+          resetAction={
+            settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility ? (
+              <SettingResetButton
+                label="tool calls in chat"
+                onClick={() =>
+                  updateSettings({
+                    toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-40">
+              <Select
+                value={settings.toolCallVisibility}
+                onValueChange={(value) => {
+                  if (isToolCallVisibility(value)) updateSettings({ toolCallVisibility: value });
+                }}
+              >
+                <SelectTrigger size="sm" className="w-full min-w-0" aria-label="Tool calls in chat">
+                  <SelectValue>
+                    {TOOL_CALL_VISIBILITY_LABELS[settings.toolCallVisibility]}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {ToolCallVisibility.literals.map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {TOOL_CALL_VISIBILITY_LABELS[value]}
+                    </SelectItem>
+                  ))}
                 </SelectPopup>
               </Select>
             </div>
@@ -2989,6 +3049,36 @@ export function GeneralSettingsPanel() {
                 updateSettings({ composerRichTextEnabled: Boolean(checked) })
               }
               aria-label="Rich text composer"
+            />
+          }
+        />
+
+        <SettingsRow
+          serverScoped
+          settingKeys={["promptSuggestionsEnabled"]}
+          {...searchableSetting("prompt-suggestions")}
+          description="After a Claude or Codex turn completes, the empty composer shows a predicted next message. Press Tab to fill it in. Each suggestion is one extra model request on the thread's own provider and model, so it uses a little of your plan's usage. Off by default. Codex follows a change at once; open Claude threads follow it after they restart."
+          resetAction={
+            settings.promptSuggestionsEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled ? (
+              <SettingResetButton
+                label="suggest next prompt"
+                onClick={() =>
+                  updateSettings({
+                    promptSuggestionsEnabled: DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["promptSuggestionsEnabled"]}
+              checked={settings.promptSuggestionsEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
+              }
+              aria-label="Suggest next prompt"
             />
           }
         />

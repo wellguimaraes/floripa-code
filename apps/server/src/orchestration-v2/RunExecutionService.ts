@@ -443,6 +443,9 @@ export function routeProviderEvent(
       inheritedBackgroundTurnItems.delete(event.turnItem.id);
       return [true, { ...state, inheritedBackgroundTurnItems }];
     }
+    case "prompt_suggestion.updated":
+      // The session manager serves these to clients directly; runs never see them.
+      return [false, state];
     case "plan.updated":
       return [ownsRun(event.plan.runId) || ownsChildThread(event.plan.threadId), state];
     case "runtime_request.updated":

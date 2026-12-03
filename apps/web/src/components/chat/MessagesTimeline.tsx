@@ -245,6 +245,7 @@ import {
   shouldCollapseUserMessage,
   shouldFollowWorkGroupAppend,
   timelineTurnFoldRunIdsByEntryId,
+  liveAnswerPreview,
   threadReadLabelPrefix,
   threadReadTargetId,
   threadReadTargetTitle,
@@ -416,6 +417,8 @@ interface TimelineRowActivityState {
   awaitingUser: boolean;
   isPreparingWorktree: boolean;
   latestRunId: RunId | null;
+  /** Zen's stand-in for "Thinking": the latest line the agent has written this response. */
+  liveAnswerPreview: string | null;
   /**
    * A worktree setup whose script is still running after the agent took
    * over. The working header shows it as a chip with a popover; the stage
@@ -768,6 +771,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const disclosureSettleSecondFrameRef = useRef<number | null>(null);
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
+  // Find and citations need the in-between messages Zen hides, so they open them.
+  const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
+  const toolCallVisibility =
+    findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
+  const revealedMessageId = citationRequest?.citation.messageId ?? null;
 
   useEffect(() => {
     return () => {
@@ -889,9 +897,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
             runningRunId,
             isWorking,
             runlessWorkActive,
+            toolCallVisibility,
+            revealedMessageId,
           })
         : null,
-    [findActive, timelineEntries, latestRun, runningRunId, isWorking, runlessWorkActive],
+    [
+      findActive,
+      timelineEntries,
+      latestRun,
+      runningRunId,
+      isWorking,
+      runlessWorkActive,
+      toolCallVisibility,
+      revealedMessageId,
+    ],
   );
   const activeFindRunId = activeFindMatch
     ? findFoldRunIds?.get(activeFindMatch.entryId)
@@ -945,6 +964,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       turnDiffSummaries,
       supportsConversationRollback,
       worktreeSetup,
+      toolCallVisibility,
+      revealedMessageId,
     },
     { threadKey: listIdentityKey, workspaceRoot },
   );
@@ -1397,6 +1418,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     awaitingUser,
     isPreparingWorktree,
     latestRunId: latestRun?.runId ?? null,
+    liveAnswerPreview:
+      isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
   });
   const listHeader = useMemo(() => {
     const leadingContent =
@@ -1450,6 +1473,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
           runningRunId,
           isWorking,
           runlessWorkActive,
+          toolCallVisibility,
+          revealedMessageId,
         });
       const entryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
       return readThreadFindPosition(
@@ -1673,6 +1698,8 @@ function useMessagesTimelineRows(
     turnDiffSummaries,
     supportsConversationRollback,
     worktreeSetup,
+    toolCallVisibility,
+    revealedMessageId,
   } = input;
   const { threadKey, workspaceRoot } = identity;
   const previousRef = useRef<{
@@ -1697,6 +1724,8 @@ function useMessagesTimelineRows(
         turnDiffSummaries,
         supportsConversationRollback,
         worktreeSetup,
+        toolCallVisibility,
+        revealedMessageId,
       },
       previous?.threadKey === threadKey && previous.workspaceRoot === workspaceRoot
         ? previous.projection
@@ -1720,6 +1749,8 @@ function useMessagesTimelineRows(
     turnDiffSummaries,
     supportsConversationRollback,
     worktreeSetup,
+    toolCallVisibility,
+    revealedMessageId,
   ]);
   return useStableRows(rawRows, threadKey);
 }
@@ -1869,6 +1900,7 @@ function useTimelineRowActivityState(input: TimelineRowActivityState): TimelineR
     awaitingUser,
     isPreparingWorktree,
     latestRunId,
+    liveAnswerPreview,
   } = input;
   return useMemo(
     () => ({
@@ -1880,6 +1912,7 @@ function useTimelineRowActivityState(input: TimelineRowActivityState): TimelineR
       awaitingUser,
       isPreparingWorktree,
       latestRunId,
+      liveAnswerPreview,
     }),
     [
       isWorking,
@@ -1890,6 +1923,7 @@ function useTimelineRowActivityState(input: TimelineRowActivityState): TimelineR
       awaitingUser,
       isPreparingWorktree,
       latestRunId,
+      liveAnswerPreview,
     ],
   );
 }
@@ -1999,6 +2033,8 @@ export function InlineTimelineRows({
       turnDiffSummaries,
       supportsConversationRollback: false,
       worktreeSetup: null,
+      toolCallVisibility: "showAll",
+      revealedMessageId: null,
     },
     { threadKey: routeThreadKey, workspaceRoot },
   );
@@ -2071,6 +2107,7 @@ export function InlineTimelineRows({
     awaitingUser,
     isPreparingWorktree: false,
     latestRunId: latestRun?.runId ?? null,
+    liveAnswerPreview: null,
   });
   return (
     <TimelineRowProviders shared={sharedState} activity={activityState}>
@@ -4650,10 +4687,12 @@ function CompactingLabel() {
 
 function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
   const ctx = use(TimelineRowCtx);
-  const { isCompacting, isPreparingWorktree } = use(TimelineRowActivityCtx);
+  const { isCompacting, isPreparingWorktree, liveAnswerPreview } = use(TimelineRowActivityCtx);
   // Reserve the activity row during setup so the handoff keeps the same height.
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
-  const activity = <LiveActivityRow label="Thinking" iconName="brain" active shimmer />;
+  const activity = (
+    <LiveActivityRow label={liveAnswerPreview ?? "Thinking"} iconName="brain" active shimmer />
+  );
   const { groupId } = row;
   if (groupId === undefined) return activity;
   return (
