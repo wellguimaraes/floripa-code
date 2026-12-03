@@ -216,8 +216,9 @@ Agents can link their pull requests with the `link_pull_request` tool.
 
 Agents can also read, open, update, reply on, and merge pull requests in the thread's repository
 through Floripa Code's own tools, which use the same sign-in as the Pull requests page. An agent
-merges only the commit it last read: if someone pushed since, the merge is refused. Agents can also
-read the logs of failing checks and re-run them.
+merges only the commit it last read: if someone pushed since, the merge is refused. On github.com an
+agent can also land a GitHub stack in one merge. Agents can also read the logs of failing checks
+and re-run them.
 
 Use **Link this PR** in a branch-detected badge's tooltip to keep it with the thread. From a review
 on the Pull Requests page, **Link to thread** lets you search for an active thread. The review header
