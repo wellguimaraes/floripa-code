@@ -266,4 +266,17 @@ describe("summarizeT3ToolCalls", () => {
       "Opened 1 pull request",
     );
   });
+
+  it("reports which checks a rerun refused", () => {
+    const rerun = (checks: ReadonlyArray<boolean>) =>
+      completed({}, { checks: checks.map((value) => ({ name: "job", rerun: value })) });
+    expect(summarizeT3ToolCalls("ci-rerun", [rerun([true, true])]).label).toBe("Re-ran 2 checks");
+    expect(summarizeT3ToolCalls("ci-rerun", [rerun([true, false])])).toEqual({
+      label: "Re-ran 1 check, 1 refused",
+      failedCount: 1,
+    });
+    expect(summarizeT3ToolCalls("ci-rerun", [rerun([])]).label).toBe(
+      "Found no failed checks to re-run",
+    );
+  });
 });

@@ -814,6 +814,35 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("reads CI logs with a default tail and re-runs the check it is told to", () =>
+    Effect.gen(function* () {
+      const asked: Array<unknown> = [];
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          checkLogs: (input) =>
+            Effect.sync(() => void asked.push(["logs", input.check, input.tailLines])).pipe(
+              Effect.as([{ name: "Test", url: null, log: "boom", truncated: false, detail: null }]),
+            ),
+          rerunChecks: (input) =>
+            Effect.sync(() => void asked.push(["rerun", input.check])).pipe(
+              Effect.as([{ name: "Test", rerun: true, detail: null }]),
+            ),
+        },
+      });
+      const logs = yield* harness.call("ci_logs", {});
+      expect(logs).toMatchObject({ number: 42, checks: [{ name: "Test", log: "boom" }] });
+      yield* harness.call("ci_logs", { check: "Test", tailLines: 20 });
+      const rerun = yield* harness.call("ci_rerun", { check: "Test" });
+      expect(rerun.checks).toEqual([{ name: "Test", rerun: true, detail: null }]);
+      expect(asked).toEqual([
+        ["logs", undefined, 200],
+        ["logs", "Test", 20],
+        ["rerun", "Test"],
+      ]);
+    }),
+  );
+
   it.effect("opens a PR from the thread's worktree and links it even if dismissed", () =>
     Effect.gen(function* () {
       const opened: Array<{ readonly cwd: string; readonly draft: boolean | undefined }> = [];

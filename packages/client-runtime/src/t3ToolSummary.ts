@@ -94,7 +94,7 @@ export function summarizeT3ToolCalls(
     };
   });
   const completed = results.filter((call) => call.outcome === "completed");
-  const failedCount = results.filter((call) => call.outcome === "failed").length;
+  let failedCount = results.filter((call) => call.outcome === "failed").length;
   const selected = completed.length > 0 ? completed : results;
   const times = quantity(selected.length, "time");
   const phrase = (past: string, infinitive: string, object: string) =>
@@ -436,6 +436,35 @@ export function summarizeT3ToolCalls(
         completed.length > 0 && queued === selected.length
           ? `Queued ${quantity(queued, "pull request")} to merge`
           : phrase("Merged", "merge", quantity(selected.length - queued, "pull request"));
+      break;
+    }
+    case "ci-logs":
+      label = phrase("Read", "read", `CI logs ${times}`);
+      break;
+    case "ci-rerun": {
+      // A host can refuse a check it cannot re-run, such as one outside its CI.
+      const outcomes = selected.flatMap((call) =>
+        Array.isArray(call.output?.checks)
+          ? call.output.checks.map((check) => asRecord(check)?.rerun === true)
+          : [],
+      );
+      const rerun = outcomes.filter(Boolean).length;
+      const refused = outcomes.length - rerun;
+      failedCount += refused;
+      if (completed.length === 0) {
+        label = phrase("Re-ran", "re-run", `CI ${times}`);
+      } else if (outcomes.length === 0) {
+        // An empty list means no check had failed, so nothing was asked of the host.
+        label = selected.some((call) => Array.isArray(call.output?.checks))
+          ? "Found no failed checks to re-run"
+          : `Re-ran CI ${times}`;
+      } else if (rerun === 0) {
+        label = `Could not re-run ${quantity(refused, "check")}`;
+      } else if (refused === 0) {
+        label = `Re-ran ${quantity(rerun, "check")}`;
+      } else {
+        label = `Re-ran ${quantity(rerun, "check")}, ${refused} refused`;
+      }
       break;
     }
     case "browser":
