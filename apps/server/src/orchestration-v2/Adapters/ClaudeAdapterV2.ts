@@ -186,23 +186,29 @@ function claudePromptCacheTtlMs(
   return undefined;
 }
 
+interface ClaudeUsageTokenCounts {
+  readonly input_tokens?: number | null;
+  readonly cache_creation_input_tokens?: number | null;
+  readonly cache_read_input_tokens?: number | null;
+  readonly output_tokens?: number | null;
+}
+
 export function claudeProviderTurnTokenUsage(
-  usage: {
-    readonly input_tokens: number;
-    readonly cache_creation_input_tokens?: number | null;
-    readonly cache_read_input_tokens?: number | null;
+  usage: ClaudeUsageTokenCounts & {
     readonly cache_creation?: ClaudeCacheCreation | null;
-    readonly output_tokens: number;
+    readonly iterations?: ReadonlyArray<ClaudeUsageTokenCounts & { readonly type: string }> | null;
   },
   modelSelection: ModelSelection,
   updatedAt: string,
   requestedAt?: DateTime.Utc,
 ) {
+  // After an advisor call, the response totals can count the same context twice.
+  const sample = usage.iterations?.findLast((iteration) => iteration.type === "message") ?? usage;
   const inputTokens =
-    usage.input_tokens +
-    (usage.cache_creation_input_tokens ?? 0) +
-    (usage.cache_read_input_tokens ?? 0);
-  const outputTokens = usage.output_tokens;
+    (sample.input_tokens ?? 0) +
+    (sample.cache_creation_input_tokens ?? 0) +
+    (sample.cache_read_input_tokens ?? 0);
+  const outputTokens = sample.output_tokens ?? 0;
   const promptCacheTtlMs = claudePromptCacheTtlMs(usage.cache_creation);
   // The cache lifetime starts with the request, not when its response ends.
   const promptCacheExpiresAt =
@@ -213,7 +219,7 @@ export function claudeProviderTurnTokenUsage(
     usedTokens: inputTokens + outputTokens,
     maxTokens: claudeContextWindow(modelSelection),
     inputTokens,
-    cachedInputTokens: usage.cache_read_input_tokens ?? 0,
+    cachedInputTokens: sample.cache_read_input_tokens ?? 0,
     outputTokens,
     reasoningOutputTokens: 0,
     ...(promptCacheTtlMs === undefined ? {} : { promptCacheTtlMs }),

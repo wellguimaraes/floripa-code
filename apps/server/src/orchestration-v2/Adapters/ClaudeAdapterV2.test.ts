@@ -882,6 +882,42 @@ describe("ClaudeAdapterV2 context usage", () => {
     });
   });
 
+  it("measures context from the last main-model pass in an advisor response", () => {
+    const usage = ClaudeAdapterV2.claudeProviderTurnTokenUsage(
+      {
+        input_tokens: 4,
+        cache_read_input_tokens: 1087272,
+        cache_creation_input_tokens: 1222,
+        output_tokens: 711,
+        iterations: [
+          {
+            type: "message",
+            input_tokens: 2,
+            cache_read_input_tokens: 543529,
+            cache_creation_input_tokens: 214,
+            output_tokens: 268,
+          },
+          { type: "advisor_message", input_tokens: 545497, output_tokens: 3144 },
+          {
+            type: "message",
+            input_tokens: 2,
+            cache_read_input_tokens: 543743,
+            cache_creation_input_tokens: 1008,
+            output_tokens: 443,
+          },
+          { type: "advisor_message", input_tokens: 547000, output_tokens: 25 },
+        ],
+      },
+      CLAUDE_TEST_MODEL_SELECTION,
+      "2026-08-29T00:00:00.000Z",
+    );
+
+    assert.strictEqual(usage.usedTokens, 545196);
+    assert.strictEqual(usage.inputTokens, 544753);
+    assert.strictEqual(usage.cachedInputTokens, 543743);
+    assert.strictEqual(usage.outputTokens, 443);
+  });
+
   it("dates cache expiry from the request start, not the response end", () => {
     const usage = ClaudeAdapterV2.claudeProviderTurnTokenUsage(
       {
