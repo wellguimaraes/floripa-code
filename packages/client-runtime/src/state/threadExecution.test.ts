@@ -454,6 +454,27 @@ describe("formatModelSelectionEffort", () => {
     );
   });
 
+  it("labels an old Ultracode effort by the effort it runs at", () => {
+    const models = catalog({});
+    const ultracodeModels = [
+      {
+        ...models[0]!,
+        capabilities: {
+          optionDescriptors: [
+            ...models[0]!.capabilities.optionDescriptors,
+            { id: "ultracode", label: "Ultracode", type: "boolean" as const },
+          ],
+        },
+      },
+    ];
+    expect(
+      formatModelSelectionEffort(
+        selection([{ id: "effort", value: "ultracode" }]),
+        ultracodeModels,
+      ),
+    ).toBe("Extra High");
+  });
+
   it("shows nothing for a model the catalog does not describe", () => {
     expect(formatModelSelectionEffort(selection([{ id: "effort", value: "high" }]))).toBeNull();
     expect(
