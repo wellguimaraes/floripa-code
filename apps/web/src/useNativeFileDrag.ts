@@ -20,6 +20,7 @@ export function useNativeFileDrag(
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   const canOperate = useEnvironmentScope(environmentId ?? null, AuthOrchestrationOperateScope);
   const enabled =
+    typeof window !== "undefined" &&
     typeof window.desktopBridge?.startFileDrag === "function" &&
     isMacPlatform(navigator.platform) &&
     environmentId != null &&
