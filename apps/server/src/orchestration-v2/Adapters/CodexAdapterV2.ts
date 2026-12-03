@@ -3187,7 +3187,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         const buildAgentMessageArtifacts = (
           context: ActiveCodexTurnContext,
-          item: { readonly id: string; readonly text: string },
+          item: { readonly id: string; readonly text: string; readonly interrupted?: boolean },
           completed: boolean,
         ) =>
           Effect.gen(function* () {
@@ -3213,7 +3213,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               parentNodeId: context.itemParentNodeId,
               rootNodeId: context.rootNodeId,
               kind: "assistant_message",
-              status: completed ? "completed" : "running",
+              status: item.interrupted ? "interrupted" : completed ? "completed" : "running",
               countsForRun: false,
               providerThreadId: context.providerThread.id,
               providerTurnId: context.providerTurnId,
@@ -3247,7 +3247,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeItemRef: codexNativeItemRef(item.id),
               parentItemId: null,
               ordinal,
-              status: completed ? "completed" : "running",
+              status: item.interrupted ? "interrupted" : completed ? "completed" : "running",
               title: null,
               startedAt,
               completedAt,
@@ -3381,9 +3381,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   return;
                 }
               }
+              // A reply still streaming when its turn stopped was cut off, not completed.
+              const interrupted =
+                update.completed &&
+                (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(update.turnId);
               const artifacts = yield* buildAgentMessageArtifacts(
                 context,
-                { id: update.itemId, text: update.text },
+                { id: update.itemId, text: update.text, interrupted },
                 update.completed,
               );
               yield* emitProviderEvent({

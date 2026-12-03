@@ -2748,6 +2748,103 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("marks a reply cut off by Stop interrupted", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "codex-stopped-reply-thread";
+      const nativeTurnId = "codex-stopped-reply-turn";
+      const prompt = "Reply with the requested recovery marker.";
+      const message = (
+        method: string,
+        id: string,
+        text: string,
+        phase: "commentary" | "final_answer",
+      ): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "emit_inbound",
+        label: `${method}/${id}`,
+        frame: {
+          method,
+          params: {
+            item: { type: "agentMessage", id, text, phase, memoryCitation: null },
+            threadId: nativeThreadId,
+            turnId: nativeTurnId,
+          },
+        },
+      });
+      const delta = (id: string, text: string): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "emit_inbound",
+        label: `item/agentMessage/delta/${id}`,
+        frame: {
+          method: "item/agentMessage/delta",
+          params: { threadId: nativeThreadId, turnId: nativeTurnId, itemId: id, delta: text },
+        },
+      });
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-stopped-reply",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+            message("item/started", "status", "", "commentary"),
+            delta("status", "Checking the files"),
+            message("item/completed", "status", "Checking the files", "commentary"),
+            message("item/started", "probe-reply", "", "final_answer"),
+            delta("probe-reply", "Partial reply"),
+            {
+              type: "emit_inbound",
+              label: "turn/completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "interrupted" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-codex-stopped-reply"),
+          text: prompt,
+        }),
+      );
+      yield* harness.firstTerminal;
+      const finalState = (id: string) => {
+        const item = harness.events
+          .flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+              ? [event.turnItem]
+              : [],
+          )
+          .findLast((turnItem) => turnItem.nativeItemRef?.nativeId === id);
+        const node = harness.events
+          .flatMap((event) => (event.type === "node.updated" ? [event.node] : []))
+          .findLast((candidate) => candidate.nativeItemRef?.nativeId === id);
+        return [item?.text, item?.streaming, item?.status, node?.status];
+      };
+      assert.deepEqual(finalState("status"), [
+        "Checking the files",
+        false,
+        "completed",
+        "completed",
+      ]);
+      assert.deepEqual(finalState("probe-reply"), [
+        "Partial reply",
+        false,
+        "interrupted",
+        "interrupted",
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+      ),
+    ),
+  );
+
   it.effect("sends currency-sigil skill mentions to Codex as $ mentions", () =>
     Effect.gen(function* () {
       const nativeThreadId = "skill-sigil-thread";
