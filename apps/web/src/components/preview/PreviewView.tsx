@@ -10,6 +10,9 @@ import {
   AuthOrchestrationOperateScope,
   DEFAULT_BROWSER_PROFILE_ID,
   FILL_PREVIEW_VIEWPORT,
+  type DesktopPreviewBridge,
+  type DesktopPreviewRecordingArtifact,
+  type DesktopPreviewScreenshotArtifact,
   type PreviewAnnotationPayload,
   type PreviewViewportSetting,
   type ScopedThreadRef,
@@ -91,6 +94,8 @@ import {
   useActiveBrowserRecordingTabIds,
 } from "~/browser/browserRecording";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
+import { type ComposerHandleRef, useComposerHandleContext } from "~/composerHandleContext";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { observeResize } from "~/lib/observeResize";
 
@@ -113,6 +118,160 @@ function previewProfileName(
 }
 
 const localApi = typeof window === "undefined" ? null : ensureLocalApi();
+
+type SavedCaptureArtifact = Pick<
+  DesktopPreviewScreenshotArtifact | DesktopPreviewRecordingArtifact,
+  "id" | "path" | "mimeType" | "sizeBytes"
+>;
+
+/** Resolves with null once the composer has the capture, or why it could not be staged. */
+async function attachArtifactToChat(
+  bridge: DesktopPreviewBridge,
+  composerRef: ComposerHandleRef | null,
+  captureThreadRef: ScopedThreadRef,
+  artifact: SavedCaptureArtifact,
+): Promise<string | null> {
+  const wrongChat = "Open the chat this capture came from and try again.";
+  const name = artifact.path.split(/[\\/]/).pop() || "capture";
+  const limit = composerRef?.current?.attachmentLimitFor(captureThreadRef, {
+    name,
+    type: artifact.mimeType,
+  });
+  if (!limit) return wrongChat;
+  if ("error" in limit) return limit.error;
+  // Checked before reading so an oversized recording never crosses IPC.
+  if (artifact.sizeBytes > limit.maxBytes) {
+    return fileAttachmentTooLargeMessage(name, limit.maxBytes);
+  }
+  const bytes = await bridge.readArtifact(artifact.id, limit.maxBytes);
+  const file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: artifact.mimeType });
+  const staging = composerRef?.current?.attachFilesToThread(captureThreadRef, [file]);
+  if (!staging) return wrongChat;
+  // The composer reports why its intake declined the file; this only keeps the toast honest.
+  return (await staging) ? null : "The chat isn't ready to accept input right now.";
+}
+
+/** The toast after a capture is saved; Attach to chat only works while its own chat is open. */
+function showSavedCaptureToast(input: {
+  readonly bridge: DesktopPreviewBridge;
+  readonly composerRef: ComposerHandleRef | null;
+  readonly threadRef: ScopedThreadRef;
+  readonly kind: "screenshot" | "recording";
+  readonly artifact: SavedCaptureArtifact;
+}) {
+  const { bridge, composerRef, threadRef, kind, artifact } = input;
+  const savedTitle = kind === "screenshot" ? "Screenshot saved" : "Recording saved";
+  let attaching = false;
+  let pathCopied = false;
+  let imageCopied = false;
+  // Changed only by an outcome; the copy labels reset without touching it.
+  let status: { type: "success" | "error"; title: string; description?: string } = {
+    type: "success",
+    title: savedTitle,
+  };
+  let toastId: ReturnType<typeof toastManager.add>;
+
+  const captureToast = () =>
+    stackedThreadToast({
+      type: status.type,
+      title: status.title,
+      description: status.description,
+      actionProps: {
+        children: "Attach to chat",
+        disabled: attaching,
+        onClick: attachToChat,
+      },
+      data: {
+        threadRef,
+        additionalActions: [
+          ...(kind === "screenshot"
+            ? [
+                {
+                  id: "copy-image",
+                  props: {
+                    children: imageCopied ? "Copied!" : "Copy image",
+                    disabled: imageCopied,
+                    onClick: copyImage,
+                  },
+                },
+              ]
+            : []),
+          {
+            id: "copy-path",
+            props: {
+              children: pathCopied ? "Copied!" : "Copy path",
+              disabled: pathCopied,
+              onClick: copyPath,
+            },
+          },
+        ],
+        secondaryActionProps: {
+          children: revealInFileExplorerLabel(navigator.platform),
+          onClick: () => void bridge.revealArtifact(artifact.path),
+        },
+        secondaryActionVariant: "outline",
+      },
+    });
+  const renderCaptureToast = () => toastManager.update(toastId, captureToast());
+  const failureDescription = (error: unknown) =>
+    error instanceof Error ? error.message : "An error occurred.";
+  // A copy failure gets its own notice so it never replaces the attach result.
+  const reportCopyFailure = (title: string, description: string) =>
+    toastManager.add({ type: "error", title, description });
+
+  function attachToChat() {
+    if (attaching) return;
+    attaching = true;
+    renderCaptureToast();
+    const settle = (failure: string | null) => {
+      attaching = false;
+      status =
+        failure === null
+          ? { type: "success", title: savedTitle }
+          : { type: "error", title: "Unable to add to chat", description: failure };
+      renderCaptureToast();
+    };
+    void attachArtifactToChat(bridge, composerRef, threadRef, artifact).then(settle, (error) =>
+      settle(failureDescription(error)),
+    );
+  }
+
+  function copyPath() {
+    const failureTitle =
+      kind === "screenshot" ? "Unable to copy screenshot path" : "Unable to copy recording path";
+    if (!navigator.clipboard?.writeText) {
+      reportCopyFailure(failureTitle, "Clipboard API unavailable.");
+      return;
+    }
+    void navigator.clipboard.writeText(artifact.path).then(
+      () => {
+        pathCopied = true;
+        renderCaptureToast();
+        window.setTimeout(() => {
+          pathCopied = false;
+          renderCaptureToast();
+        }, 2_000);
+      },
+      (error) => reportCopyFailure(failureTitle, failureDescription(error)),
+    );
+  }
+
+  function copyImage() {
+    void bridge.copyArtifactToClipboard(artifact.path).then(
+      () => {
+        imageCopied = true;
+        renderCaptureToast();
+        window.setTimeout(() => {
+          imageCopied = false;
+          renderCaptureToast();
+        }, 2_000);
+      },
+      (error) => reportCopyFailure("Unable to copy screenshot", failureDescription(error)),
+    );
+  }
+
+  toastId = toastManager.add(captureToast());
+}
 
 /** Resolves stream access only while a server tab shows a file it downloaded. */
 function ServerTabFileNotShown(props: {
@@ -176,6 +335,7 @@ export function PreviewView({
   );
   const addPreviewAnnotation = useComposerDraftStore((store) => store.addPreviewAnnotation);
   const addImage = useComposerDraftStore((store) => store.addImage);
+  const composerRef = useComposerHandleContext();
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
   const environmentHostname = environmentHttpBaseUrl
     ? new URL(environmentHttpBaseUrl).hostname
@@ -569,87 +729,19 @@ export function PreviewView({
     (record: boolean) => {
       if (!previewBridge || !runtimeTabId || !tabId) return;
       const bridge = previewBridge;
+      const captureThreadRef = threadRef;
       if (recordingRuntimeTabId) {
         void stopBrowserRecording(recordingRuntimeTabId).then(
           (artifact) => {
-            if (!artifact) return;
-            let pathCopied = false;
-            let toastId: ReturnType<typeof toastManager.add>;
-
-            const copyPath = () => {
-              if (!navigator.clipboard?.writeText) {
-                toastManager.update(
-                  toastId,
-                  stackedThreadToast({
-                    type: "error",
-                    title: "Unable to copy recording path",
-                    description: "Clipboard API unavailable.",
-                    actionProps: revealAction,
-                  }),
-                );
-                return;
-              }
-
-              void navigator.clipboard.writeText(artifact.path).then(
-                () => {
-                  pathCopied = true;
-                  updateRecordingToast();
-                  window.setTimeout(() => {
-                    pathCopied = false;
-                    updateRecordingToast();
-                  }, 2_000);
-                },
-                (error) => {
-                  toastManager.update(
-                    toastId,
-                    stackedThreadToast({
-                      type: "error",
-                      title: "Unable to copy recording path",
-                      description: error instanceof Error ? error.message : "An error occurred.",
-                      actionProps: revealAction,
-                    }),
-                  );
-                },
-              );
-            };
-
-            const revealAction = {
-              children: revealInFileExplorerLabel(navigator.platform),
-              onClick: () => void bridge.revealArtifact(artifact.path),
-            };
-            const updateRecordingToast = () => {
-              toastManager.update(
-                toastId,
-                stackedThreadToast({
-                  type: "success",
-                  title: "Recording saved",
-                  actionProps: revealAction,
-                  data: {
-                    secondaryActionProps: {
-                      children: pathCopied ? "Copied!" : "Copy path",
-                      disabled: pathCopied,
-                      onClick: copyPath,
-                    },
-                    secondaryActionVariant: "outline",
-                  },
-                }),
-              );
-            };
-
-            toastId = toastManager.add(
-              stackedThreadToast({
-                type: "success",
-                title: "Recording saved",
-                actionProps: revealAction,
-                data: {
-                  secondaryActionProps: {
-                    children: "Copy path",
-                    onClick: copyPath,
-                  },
-                  secondaryActionVariant: "outline",
-                },
-              }),
-            );
+            if (artifact) {
+              showSavedCaptureToast({
+                bridge,
+                composerRef,
+                threadRef: captureThreadRef,
+                kind: "recording",
+                artifact,
+              });
+            }
           },
           (error) => {
             toastManager.add({
@@ -674,126 +766,14 @@ export function PreviewView({
         return;
       }
       void bridge.captureScreenshot(runtimeTabId).then(
-        (artifact) => {
-          const revealAction = {
-            children: revealInFileExplorerLabel(navigator.platform),
-            onClick: () => void bridge.revealArtifact(artifact.path),
-          };
-          let pathCopied = false;
-          let imageCopied = false;
-          let toastId: ReturnType<typeof toastManager.add>;
-
-          const updateScreenshotToast = (
-            type: "success" | "error" = "success",
-            title = "Screenshot saved",
-            description?: string,
-          ) => {
-            toastManager.update(
-              toastId,
-              stackedThreadToast({
-                type,
-                title,
-                description,
-                actionProps: {
-                  children: imageCopied ? "Copied!" : "Copy image",
-                  disabled: imageCopied,
-                  onClick: copyImage,
-                },
-                data: {
-                  additionalActions: [
-                    {
-                      id: "copy-path",
-                      props: {
-                        children: pathCopied ? "Copied!" : "Copy path",
-                        disabled: pathCopied,
-                        onClick: copyPath,
-                      },
-                    },
-                  ],
-                  secondaryActionProps: {
-                    ...revealAction,
-                  },
-                  secondaryActionVariant: "outline",
-                },
-              }),
-            );
-          };
-
-          const copyPath = () => {
-            if (!navigator.clipboard?.writeText) {
-              updateScreenshotToast(
-                "error",
-                "Unable to copy screenshot path",
-                "Clipboard API unavailable.",
-              );
-              return;
-            }
-
-            void navigator.clipboard.writeText(artifact.path).then(
-              () => {
-                pathCopied = true;
-                updateScreenshotToast();
-                window.setTimeout(() => {
-                  pathCopied = false;
-                  updateScreenshotToast();
-                }, 2_000);
-              },
-              (error) => {
-                updateScreenshotToast(
-                  "error",
-                  "Unable to copy screenshot path",
-                  error instanceof Error ? error.message : "An error occurred.",
-                );
-              },
-            );
-          };
-
-          const copyImage = () => {
-            void bridge.copyArtifactToClipboard(artifact.path).then(
-              () => {
-                imageCopied = true;
-                updateScreenshotToast();
-                window.setTimeout(() => {
-                  imageCopied = false;
-                  updateScreenshotToast();
-                }, 2_000);
-              },
-              (error) => {
-                updateScreenshotToast(
-                  "error",
-                  "Unable to copy screenshot",
-                  error instanceof Error ? error.message : "An error occurred.",
-                );
-              },
-            );
-          };
-
-          toastId = toastManager.add(
-            stackedThreadToast({
-              type: "success",
-              title: "Screenshot saved",
-              actionProps: {
-                children: "Copy image",
-                onClick: copyImage,
-              },
-              data: {
-                additionalActions: [
-                  {
-                    id: "copy-path",
-                    props: {
-                      children: "Copy path",
-                      onClick: copyPath,
-                    },
-                  },
-                ],
-                secondaryActionProps: {
-                  ...revealAction,
-                },
-                secondaryActionVariant: "outline",
-              },
-            }),
-          );
-        },
+        (artifact) =>
+          showSavedCaptureToast({
+            bridge,
+            composerRef,
+            threadRef: captureThreadRef,
+            kind: "screenshot",
+            artifact,
+          }),
         (error) => {
           toastManager.add({
             type: "error",
@@ -803,7 +783,7 @@ export function PreviewView({
         },
       );
     },
-    [recordingRuntimeTabId, runtimeTabId, tabId, threadRef],
+    [composerRef, recordingRuntimeTabId, runtimeTabId, tabId, threadRef],
   );
 
   const handlePickElement = useCallback(() => {

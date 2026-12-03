@@ -18,6 +18,8 @@ import {
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import type { MediaActionSource } from "../media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
+import { isHeicImageFile } from "../../lib/imageCompression";
+import type { EditedImage, ImageAnnotationTarget } from "./ImageAnnotationOverlay";
 
 export interface ExpandedImageItem {
   /** A loadable URL, or null when the dialog must mint one from `asset` first. */
@@ -25,6 +27,9 @@ export interface ExpandedImageItem {
   name: string;
   type?: "video";
   source?: SnapShotSource;
+  onCopySnapshot?: (() => Promise<void>) | undefined;
+  /** Draft images can be drawn on in place; only they have bytes to replace. */
+  edit?: ImageAnnotationTarget | undefined;
   autoPlay?: boolean;
   /** Authored remote destination to open when embedding fails, never a generated asset URL. */
   originalUrl?: string;
@@ -168,6 +173,8 @@ export function attachVideoThumbnail(video: HTMLVideoElement, file: File): () =>
 export function buildExpandedImagePreview(
   images: ReadonlyArray<ChatImageAttachment | ComposerFileAttachment>,
   selectedImageId: string,
+  onCopySnapshot?: (id: string) => Promise<void>,
+  onSaveImageEdit?: (id: string, file: File) => Promise<EditedImage | null>,
 ): ExpandedImagePreview | null {
   const selected = images.find((image) => image.id === selectedImageId);
   if (selected?.type === "file" && selected.file && isVideoAttachment(selected)) {
@@ -178,7 +185,21 @@ export function buildExpandedImagePreview(
   }
   const previewableImages = images.flatMap((image) =>
     image.type === "image" && image.previewUrl
-      ? [{ id: image.id, src: image.previewUrl, name: image.name, source: image.source }]
+      ? [
+          {
+            id: image.id,
+            src: image.previewUrl,
+            name: image.name,
+            mimeType: image.mimeType,
+            source: image.source,
+            file:
+              "file" in image &&
+              image.file instanceof File &&
+              !isHeicImageFile({ name: image.name, type: image.mimeType })
+                ? image.file
+                : null,
+          },
+        ]
       : [],
   );
   if (previewableImages.length === 0) {
@@ -192,7 +213,22 @@ export function buildExpandedImagePreview(
     images: previewableImages.map((image) => ({
       src: image.src,
       name: image.name,
-      ...(image.source?.kind === "snap-shot" ? { source: image.source } : {}),
+      ...(onSaveImageEdit && image.file
+        ? {
+            edit: {
+              file: image.file,
+              name: image.name,
+              mimeType: image.mimeType,
+              save: (file: File) => onSaveImageEdit(image.id, file),
+            },
+          }
+        : {}),
+      ...(image.source?.kind === "snap-shot"
+        ? {
+            source: image.source,
+            onCopySnapshot: onCopySnapshot ? () => onCopySnapshot(image.id) : undefined,
+          }
+        : {}),
     })),
     index: selectedIndex,
   };

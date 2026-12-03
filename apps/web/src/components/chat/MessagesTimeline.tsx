@@ -196,6 +196,8 @@ import {
   buildExpandedImagePreview,
   ExpandedImagePreview,
 } from "./ExpandedImagePreview";
+import { copySnapshot } from "./copySnapshot";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { MESSAGE_IMAGE_GRID_MAX, MessageImageStack, UserImageThumbnail } from "./MessageImages";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
@@ -2928,6 +2930,27 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
     () => userImages.filter((image) => image.name.startsWith("preview-annotation-")),
     [userImages],
   );
+  // Copies a sent snapshot with its context record, so pasting it into another composer keeps
+  // the snapshot's app and accessibility data.
+  const copyUserSnapshot = useStableCallback(async (id: string) => {
+    const image = userImages.find((candidate) => candidate.id === id);
+    const record = resolvedContext.records
+      .map(asKnownContextRecord)
+      .find((candidate) => candidate?.kind === "image" && candidate.attachmentId === id);
+    if (!image?.previewUrl || record?.kind !== "image")
+      throw new Error("Snapshot is no longer available.");
+    const fragment = encodeComposerContextFragment({
+      version: 1,
+      source: {
+        environmentId: ctx.activeThreadEnvironmentId,
+        ...(ctx.threadRef ? { threadId: ctx.threadRef.threadId } : {}),
+        messageId: row.message.id,
+      },
+      records: [{ ...record, ...(image.source ? { source: image.source } : {}) }],
+    });
+    if (!fragment) throw new Error("The snapshot is too large to copy.");
+    await copySnapshot(image.previewUrl, formatComposerContextReference(record), fragment);
+  });
   const revertTurnCount = row.revertTurnCount;
   // A file with a chip in the prose needs no standalone row. Media is the exception: the
   // thumbnail is the only way to actually see it, so it shows whether or not it has a chip.
@@ -3013,7 +3036,7 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
             annotationImage={annotationImage}
             attachment={attachment}
             onExpandImage={(image) => {
-              const preview = buildExpandedImagePreview(userImages, image.id);
+              const preview = buildExpandedImagePreview(userImages, image.id, copyUserSnapshot);
               if (preview) onImageExpand(preview);
             }}
             onOpenFile={onFileOpen}
@@ -3031,6 +3054,7 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
       userFiles,
       previewImages,
       annotationRecordIds,
+      copyUserSnapshot,
       onImageExpand,
       onFileOpen,
       ctx.activeThreadEnvironmentId,
@@ -3094,7 +3118,11 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
           >
             <MessageAuthorHeading>You</MessageAuthorHeading>
             {stackImages ? (
-              <MessageImageStack images={regularImages} onImageExpand={ctx.onImageExpand} />
+              <MessageImageStack
+                images={regularImages}
+                onImageExpand={ctx.onImageExpand}
+                onCopySnapshot={copyUserSnapshot}
+              />
             ) : null}
             {((!stackImages && regularImages.length > 0) || userVideos.length > 0) && (
               <div className="mb-2 grid max-w-[210px] grid-cols-2 gap-2">
@@ -3104,6 +3132,7 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
                     image={image}
                     images={regularImages}
                     onImageExpand={ctx.onImageExpand}
+                    onCopySnapshot={copyUserSnapshot}
                   />
                 ))}
                 {userVideos.map((file) => (

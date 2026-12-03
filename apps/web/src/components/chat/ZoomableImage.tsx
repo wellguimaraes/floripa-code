@@ -1,14 +1,21 @@
 import {
+  createContext,
   useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
   type Ref,
 } from "react";
 
+import { cn } from "~/lib/utils";
+
 const MAX_ZOOM = 8;
+
+/** The shown image's natural size, for an overlay drawn in its pixel space. */
+export const ZoomableImageNaturalSize = createContext({ width: 0, height: 0 });
 
 export interface ZoomableImageHandle {
   pan: (key: string) => boolean;
@@ -19,11 +26,14 @@ export function ZoomableImage({
   src,
   name,
   onError,
+  overlay,
   ref,
 }: {
   src: string;
   name: string;
   onError: () => void;
+  /** Covers the image at its fitted size; zoom and pan are off while it is shown. */
+  overlay?: ReactNode;
   ref?: Ref<ZoomableImageHandle>;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -32,7 +42,12 @@ export function ZoomableImage({
     width: window.innerWidth,
     height: window.innerHeight,
   }));
-  const [zoom, setZoom] = useState(1);
+  const [zoomState, setZoom] = useState(1);
+  const zoom = overlay ? 1 : zoomState;
+  const overlayActiveRef = useRef(false);
+  useLayoutEffect(() => {
+    overlayActiveRef.current = Boolean(overlay);
+  }, [overlay]);
   const zoomRef = useRef(1);
   const anchorRef = useRef<{ x: number; y: number; clientX: number; clientY: number } | null>(null);
   const dragRef = useRef<{
@@ -44,7 +59,12 @@ export function ZoomableImage({
   } | null>(null);
   const suppressClickRef = useRef(false);
   const [dragging, setDragging] = useState(false);
-  const maxHeight = Math.max(1, Math.min(windowSize.height * 0.86, windowSize.height - 160));
+  // In short windows, move the image down to make room for the toolbar without shrinking it as much.
+  const toolbarSpace = overlay && windowSize.width < 768 ? 128 : 0;
+  const availableHeight = windowSize.height - 160 - toolbarSpace;
+  const toolbarOffset = Math.min(toolbarSpace, Math.max(0, 100 - availableHeight));
+  const fittedHeight = Math.min(windowSize.height * 0.86, availableHeight + toolbarOffset);
+  const maxHeight = Math.max(1, fittedHeight);
   const fit = Math.min(
     1,
     (windowSize.width * 0.92 - (windowSize.width >= 640 ? 96 : 0)) / (naturalSize.width || 1),
@@ -91,7 +111,7 @@ export function ZoomableImage({
     const viewport = viewportRef.current;
     const previous = zoomRef.current;
     const clamped = Math.min(MAX_ZOOM, Math.max(1, next));
-    if (!viewport || previous === clamped) return;
+    if (!viewport || overlayActiveRef.current || previous === clamped) return;
     const bounds = viewport.getBoundingClientRect();
     const x = point ? point.x - bounds.left : viewport.clientWidth / 2;
     const y = point ? point.y - bounds.top : viewport.clientHeight / 2;
@@ -143,7 +163,7 @@ export function ZoomableImage({
   }, [changeZoom]);
 
   return (
-    <div className="min-w-0">
+    <div className={cn("min-w-0", overlay && "relative")} style={{ marginTop: toolbarOffset }}>
       <div
         ref={viewportRef}
         role="region"
@@ -242,6 +262,9 @@ export function ZoomableImage({
       <span className="sr-only" aria-live="polite">
         {Math.round(zoom * 100)}% zoom
       </span>
+      {overlay && naturalSize.width ? (
+        <ZoomableImageNaturalSize value={naturalSize}>{overlay}</ZoomableImageNaturalSize>
+      ) : null}
     </div>
   );
 }
