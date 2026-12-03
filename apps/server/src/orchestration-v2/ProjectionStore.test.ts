@@ -1122,7 +1122,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.include(plan, "orchestration_v2_projection_runs_thread_status_idx");
       // Item counts come from the counter table, never from a walk over the thread's items.
       assert.notMatch(plan, /orchestration_v2_projection_turn_items\b[^_]*(?:COVERING INDEX|SCAN)/);
-      assert.include(plan, "SEARCH counts USING PRIMARY KEY (thread_id=?)");
+      assert.include(plan, "SEARCH totals USING PRIMARY KEY (thread_id=?)");
+      assert.include(plan, "orchestration_v2_projection_runs_hidden_items_idx");
     }),
   );
   it.effect("status and run filtered turn-item reads seek an index, not the whole thread", () =>

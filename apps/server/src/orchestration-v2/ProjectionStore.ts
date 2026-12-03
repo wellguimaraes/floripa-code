@@ -5501,14 +5501,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan,
-              -- Per-run counts are kept by migration 071's triggers, so no item is walked.
-              (
-                SELECT COALESCE(SUM(counts.item_count), 0)
-                FROM orchestration_v2_projection_turn_item_counts counts
-                LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = counts.run_key
-                WHERE counts.thread_id = t.thread_id
-                  AND (counts.run_key = '' OR r.status <> 'rolled_back')
-              ) AS item_count,
+              -- Counters kept by migrations 071 and 072's triggers, so no item is walked and only
+              -- the thread's rolled-back runs are visited.
+              COALESCE((
+                SELECT totals.item_count
+                FROM orchestration_v2_projection_thread_item_counts totals
+                WHERE totals.thread_id = t.thread_id
+              ), 0) - COALESCE((
+                SELECT SUM(counts.item_count)
+                FROM orchestration_v2_projection_runs r
+                  INDEXED BY orchestration_v2_projection_runs_hidden_items_idx
+                JOIN orchestration_v2_projection_turn_item_counts counts
+                  ON counts.thread_id = r.thread_id AND counts.run_key = r.run_id
+                WHERE r.thread_id = t.thread_id AND r.status = 'rolled_back'
+              ), 0) AS item_count,
               COALESCE((
                 SELECT runless.item_count
                 FROM orchestration_v2_projection_turn_item_counts runless
