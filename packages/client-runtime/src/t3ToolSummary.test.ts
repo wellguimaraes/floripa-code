@@ -248,4 +248,22 @@ describe("summarizeT3ToolCalls", () => {
       ]).label,
     ).toBe("Requested deletion of 1 scheduled task");
   });
+
+  it("separates merged pull requests from ones queued to merge and finds an existing PR", () => {
+    expect(
+      summarizeT3ToolCalls("merge-pr", [
+        completed({ auto: true }, { state: "open" }),
+        completed({}, { state: "merged" }),
+      ]).label,
+    ).toBe("Merged 1 pull request");
+    expect(
+      summarizeT3ToolCalls("merge-pr", [completed({ auto: true }, { state: "open" })]).label,
+    ).toBe("Queued 1 pull request to merge");
+    expect(summarizeT3ToolCalls("create-pr", [completed({}, { created: false })]).label).toBe(
+      "Found 1 open pull request",
+    );
+    expect(summarizeT3ToolCalls("create-pr", [completed({}, { created: true })]).label).toBe(
+      "Opened 1 pull request",
+    );
+  });
 });

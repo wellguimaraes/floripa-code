@@ -401,6 +401,43 @@ export function summarizeT3ToolCalls(
         `linked pull requests${selected.length === 1 ? "" : ` ${times}`}`,
       );
       break;
+    case "read-pr":
+      label = phrase("Read", "read", quantity(selected.length, "pull request"));
+      break;
+    case "list-repo-prs":
+      label = phrase("Listed", "list", `pull requests ${times}`);
+      break;
+    case "create-pr": {
+      // An open PR for the branch is returned rather than duplicated.
+      const existing = selected.filter((call) => call.output?.created === false).length;
+      label =
+        completed.length > 0 && existing === selected.length
+          ? `Found ${quantity(existing, "open pull request")}`
+          : phrase("Opened", "open", quantity(selected.length - existing, "pull request"));
+      break;
+    }
+    case "update-pr":
+      label = phrase("Updated", "update", quantity(selected.length, "pull request"));
+      break;
+    case "respond-pr":
+      label = phrase("Responded on", "respond on", `pull requests ${times}`);
+      break;
+    case "review-pr":
+      label = phrase("Reviewed", "review", quantity(selected.length, "pull request"));
+      break;
+    case "merge-pr": {
+      // Auto-merge and merge queues leave the PR open until it lands.
+      const queued = selected.filter((call) =>
+        call.output?.state === undefined
+          ? call.input?.auto === true
+          : call.output.state !== "merged",
+      ).length;
+      label =
+        completed.length > 0 && queued === selected.length
+          ? `Queued ${quantity(queued, "pull request")} to merge`
+          : phrase("Merged", "merge", quantity(selected.length - queued, "pull request"));
+      break;
+    }
     case "browser":
       label = phrase("Used", "use", `browser ${times}`);
       break;
