@@ -107,6 +107,7 @@ describe("searchSettings", () => {
       "archive-confirmation",
       "world-archive-confirmation",
       "delete-confirmation",
+      "terminal-close-confirmation",
     ]);
   });
 
