@@ -3,6 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   ProjectId,
+  SecretProviderId,
+  SecretProviderKind,
   SecretRef,
   type OrchestrationV2ServerCommand,
   ThreadId,
@@ -23,10 +25,39 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SecretRequests from "./SecretRequests.ts";
+import * as SecretResolver from "./SecretResolver.ts";
 
 const threadId = ThreadId.make("thread-orchestrator");
 const turnItemId = TurnItemId.make("turn-item:secret-request:1");
 const projectId = ProjectId.make("project-1");
+
+const vault = SecretProviderId.make("vault");
+const VAULT_REFERENCE = "op://github/token/credential";
+/** Reads 1Password references from `values` while unlocked, as the real `op` would. */
+const fakeVault = () => {
+  const state = { unlocked: true, values: new Map([[VAULT_REFERENCE, "ghp_from_vault"]]) };
+  return {
+    state,
+    layer: Layer.effect(
+      SecretResolver.SecretResolver,
+      SecretResolver.make({
+        secretProviders: Effect.succeed({
+          [vault]: {
+            kind: SecretProviderKind.make("one_password"),
+            label: "Vault",
+            config: { account: "my" },
+          },
+        }),
+        readOnePassword: (_config, references) =>
+          Effect.sync(() =>
+            references.map((reference) =>
+              state.unlocked ? state.values.get(reference) : undefined,
+            ),
+          ),
+      }),
+    ),
+  };
+};
 
 /** Runs `body` against the service with an in-memory store and a thread holding one request. */
 const withService = <A, E>(
@@ -45,6 +76,7 @@ const withService = <A, E>(
     readonly closedFirst?: boolean;
     /** How many record dispatches fail before one succeeds. */
     readonly failedRecords?: number;
+    readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -56,6 +88,7 @@ const withService = <A, E>(
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       NodeServices.layer,
+      options.resolver ?? fakeVault().layer,
       Layer.succeed(
         ServerSecretStore.ServerSecretStore,
         ServerSecretStore.ServerSecretStore.of({
@@ -381,6 +414,7 @@ it.effect("drops values nobody used once they expire, and keeps the rest", () =>
       Effect.provide(
         SecretRequests.layer.pipe(
           Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         ),
       ),
       Effect.scoped,
@@ -562,4 +596,71 @@ it.effect(
         { directory },
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a secret provider reference is read once and saved like a typed value", () =>
+  withService(({ service, dispatched }) =>
+    Effect.gen(function* () {
+      yield* service.answer({
+        threadId,
+        turnItemId,
+        answer: { type: "reference", reference: { provider: vault, reference: VAULT_REFERENCE } },
+      });
+      assert.include(dispatched[0] as object, { secretStatus: "saved" });
+      assert.notInclude(JSON.stringify(dispatched), "op://");
+      const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+      assert.equal(yield* service.consume({ ref, projectId }), "ghp_from_vault");
+    }),
+  ),
+);
+
+it.effect(
+  "an unreadable reference leaves the request pending, and a retry after unlocking works",
+  () => {
+    const { state, layer } = fakeVault();
+    state.unlocked = false;
+    return withService(
+      ({ service, stored, dispatched }) =>
+        Effect.gen(function* () {
+          const reference = { provider: vault, reference: VAULT_REFERENCE };
+          const locked = yield* service
+            .answer({ threadId, turnItemId, answer: { type: "reference", reference } })
+            .pipe(Effect.flip);
+          assert.equal(locked.reason, "reference_unreadable");
+          assert.include(locked.message, '"Vault"');
+          assert.deepEqual(dispatched, []);
+          assert.deepEqual(valuesOf(stored), []);
+
+          state.unlocked = true;
+          yield* service.answer({ threadId, turnItemId, answer: { type: "reference", reference } });
+          const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+          assert.equal(yield* service.consume({ ref, projectId }), "ghp_from_vault");
+        }),
+      { resolver: layer },
+    );
+  },
+);
+
+it.effect("a reference to a secret provider that is not configured fails", () =>
+  withService(({ service, dispatched }) =>
+    Effect.gen(function* () {
+      const error = yield* service
+        .answer({
+          threadId,
+          turnItemId,
+          answer: {
+            type: "reference",
+            reference: {
+              // Also an Object.prototype key, which must not pass for a configured provider.
+              provider: SecretProviderId.make("constructor"),
+              reference: VAULT_REFERENCE,
+            },
+          },
+        })
+        .pipe(Effect.flip);
+      assert.equal(error.reason, "reference_unreadable");
+      assert.include(error.message, '"constructor"');
+      assert.deepEqual(dispatched, []);
+    }),
+  ),
 );
