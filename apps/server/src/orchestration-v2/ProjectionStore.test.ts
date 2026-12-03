@@ -691,6 +691,122 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
     }),
   );
+  it.effect("message ordinals come from loaded items or the message-ordinal index", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threadId = yield* addRolledBackRecoveryCandidate("message-ordinals");
+      const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+      // The assistant reply is stored before the second prompt, but its item orders after it.
+      const conversation = [
+        ["user", "first", 10],
+        ["assistant", "reply", 12],
+        ["user", "second", 11],
+      ] as const;
+      for (const [role, name, ordinal] of conversation) {
+        const messageId = MessageId.make(`message:message-ordinals:${name}`);
+        yield* store.apply({
+          id: EventId.make(`event:message-ordinals:${name}:message`),
+          type: "message.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            createdBy: role === "user" ? "user" : "agent",
+            creationSource: role === "user" ? "web" : "provider",
+            id: messageId,
+            threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            role,
+            text: name,
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        } as never);
+        yield* store.apply({
+          id: EventId.make(`event:message-ordinals:${name}:item`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`item:message-ordinals:${name}`),
+            threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            ...(role === "user"
+              ? {
+                  type: "user_message",
+                  createdBy: "user",
+                  creationSource: "web",
+                  messageId,
+                  inputIntent: "turn_start",
+                  text: name,
+                  attachments: [],
+                }
+              : { type: "assistant_message", messageId, text: name, streaming: false }),
+          },
+        } as never);
+      }
+      const readTrace = (
+        filter: ProjectionStore.ProjectionRecordFilter,
+        fields: ReadonlyArray<"messages" | "turnItems">,
+      ) =>
+        Effect.gen(function* () {
+          const { statements, tracer } = traceSqlStatements();
+          const records = yield* store
+            .getThreadRecords(threadId, fields, filter)
+            .pipe(Effect.withTracer(tracer));
+          return {
+            order: records.messages.map((message) => message.text),
+            lookup: statements.find((statement) => statement.includes("MIN(ordinal)")),
+          };
+        });
+
+      // With every user item loaded, the items give the order and the lookup does not run.
+      const commandRead = yield* readTrace(
+        { messageRoles: ["user"], turnItemTypes: ["user_message"] },
+        ["messages", "turnItems"],
+      );
+      assert.deepEqual(commandRead.order, ["first", "second"]);
+      assert.isUndefined(commandRead.lookup);
+
+      // Without items, the lookup seeks the message-ordinal index and sorts nothing.
+      for (const [filter, order] of [
+        [{}, ["first", "second", "reply"]],
+        [{ messageRoles: ["user"] }, ["first", "second"]],
+      ] as const) {
+        const read = yield* readTrace(filter, ["messages"]);
+        assert.deepEqual(read.order, [...order]);
+        assert.isDefined(read.lookup);
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${read.lookup}`,
+        )).map((row) => row.detail);
+        assert.isTrue(
+          plan.some((detail) =>
+            detail.includes("orchestration_v2_projection_turn_items_message_ordinal_idx"),
+          ),
+          plan.join("\n"),
+        );
+        assert.isFalse(
+          plan.some((detail) => detail.includes("TEMP B-TREE")),
+          plan.join("\n"),
+        );
+      }
+    }),
+  );
   it.effect("status and run filtered turn-item reads seek an index, not the whole thread", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
