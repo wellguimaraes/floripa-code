@@ -679,6 +679,9 @@ importers:
       effect:
         specifier: 4.0.2
         version: 4.0.2(patch_hash=d96e80bb5b562069e0775593ef459e5178be868722b7ab06c2b42e9a04d128bf)
+      ffi-rs:
+        specifier: 1.3.2
+        version: 1.3.2
       jose:
         specifier: 'catalog:'
         version: 6.2.2
