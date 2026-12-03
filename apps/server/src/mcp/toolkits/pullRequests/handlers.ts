@@ -131,6 +131,9 @@ const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
   } satisfies ResolvedTarget;
 });
 
+const LABELS_NOT_ADDED =
+  "Its labels could not be added. Add them with pull_request_update, which says why if it fails.";
+
 const ReadCursor = Schema.Union([
   Schema.Struct({ diff: TrimmedNonEmptyString }),
   // Null marks a list the read did not ask for.
@@ -854,6 +857,7 @@ const make = Effect.gen(function* () {
             body: input.body,
             baseBranch: input.base,
             draft: input.draft,
+            labels: input.labels,
           })
           .pipe(Effect.mapError(forgeFailure));
         if (created.url === undefined) {
@@ -868,6 +872,7 @@ const make = Effect.gen(function* () {
           ...identityOf(target),
           headBranch: created.headBranch,
           created: created.status === "created",
+          ...(created.labelsAdded === false ? { note: LABELS_NOT_ADDED } : {}),
           ...(thread.lineage.relationshipToParent === "subagent"
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
             : {}),

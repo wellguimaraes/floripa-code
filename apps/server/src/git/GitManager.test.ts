@@ -4579,6 +4579,24 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       });
       expect(found).toMatchObject({ status: "opened_existing", number: 7 });
 
+      // Labels go on through the service once the PR is open.
+      const labelled: Array<ReadonlyArray<string>> = [];
+      const withLabels = yield* makeManager({
+        ghScenario: { prListSequence: [open] },
+        pullRequests: {
+          setLabels: (input) => Effect.sync(() => void labelled.push(input.labels)),
+        },
+      });
+      const added = yield* withLabels.manager.createPullRequest({
+        cwd: repoDir,
+        projectId,
+        title: "Feature",
+        body: "Body",
+        labels: ["bug"],
+      });
+      expect(added.labelsAdded).toBe(true);
+      expect(labelled).toEqual([["bug"]]);
+
       // A retry after a failed draft finds the open PR and still drafts it.
       const actions: Array<PullRequestActionInput> = [];
       const retried = yield* makeManager({
