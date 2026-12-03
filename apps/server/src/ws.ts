@@ -2919,7 +2919,8 @@ const layerWsRpc = (
         [WS_METHODS.vcsRemoveWorktree]: (input) =>
           gitWorkflow.removeWorktree(input).pipe(
             Effect.tap(() => archiveWorktreeThreads(input.path)),
-            Effect.tap(() => refreshGitStatus(input.cwd)),
+            // No project-root refresh here: the client awaits vcs.refreshStatus right after, and a
+            // second refresh would queue behind this one and reread an unchanged repository.
           ),
         [WS_METHODS.vcsDeleteRef]: (input) =>
           gitWorkflow.deleteRef(input).pipe(
