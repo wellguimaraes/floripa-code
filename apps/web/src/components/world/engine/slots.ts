@@ -221,8 +221,9 @@ function fixedPlacement(
 
 /**
  * Lines `members` up by when their agent last replied: the free slots fill in
- * order, oldest first, and the oldest who do not fit take the spillover. A
- * family lines up as one block, placed by its latest reply.
+ * order, oldest first, and the oldest who do not fit take the spillover, the
+ * oldest furthest along it. A family lines up as one block, placed by its
+ * latest reply.
  */
 function lineUp(
   members: ReadonlyArray<PlacementInput>,
@@ -247,11 +248,13 @@ function lineUp(
   });
   const front = area.slots.flatMap((_, index) => (slots.has(index) ? [] : [index]));
   const behind = Math.max(0, line.length - front.length);
+  const back: number[] = [];
+  for (let index = area.slots.length; back.length < behind; index += 1) {
+    if (!slots.has(index)) back.push(index);
+  }
   const chosen = new Map<PlacementInput, number>();
-  let back = area.slots.length;
   line.forEach((character, index) => {
-    while (slots.has(back)) back += 1;
-    const slotIndex = index < behind ? back : front[index - behind]!;
+    const slotIndex = index < behind ? back[behind - 1 - index]! : front[index - behind]!;
     slots.add(slotIndex);
     chosen.set(character, slotIndex);
   });

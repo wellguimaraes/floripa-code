@@ -135,8 +135,10 @@ export function Character(props: {
   const { onSelect, onOpen, onPick, onMenu } = props;
   const { facts, placement, activity, intent } = character;
   // On a seat, beach poses become sitting back, and a wave becomes both arms raised.
+  // A fishing spot always holds the same pose, whatever the activity.
+  const fishing = placement.fishing === true;
   const seated = placement.seat !== undefined;
-  const pose = seated ? "slump" : activity.pose;
+  const pose = seated || fishing ? "slump" : activity.pose;
   const invalidate = useThree((state) => state.invalidate);
 
   const root = useRef<Group>(null);
@@ -271,8 +273,11 @@ export function Character(props: {
       position: from,
       heading: previous.facing,
       lift: previous.seat ?? 0,
-      pose: previous.seat === undefined ? lastActivityPose.current : "slump",
-      activityPose: lastActivityPose.current,
+      pose:
+        previous.seat === undefined && previous.fishing !== true
+          ? lastActivityPose.current
+          : "slump",
+      activityPose: previous.fishing === true ? "slump" : lastActivityPose.current,
       fishing: previous.fishing === true,
     };
     current.route = [];
@@ -455,9 +460,9 @@ export function Character(props: {
               shades={shades}
               isWalking={() => motion.current.route.length > 0}
               raiseHand={intent.balloon !== undefined}
-              raiseHands={activity.pose === "wave"}
-              reachHand={placement.fishing === true}
-              watch={placement.fishing === true ? bobber : undefined}
+              raiseHands={activity.pose === "wave" && !fishing}
+              reachHand={fishing}
+              watch={fishing ? bobber : undefined}
               handRef={hand}
               handItem={
                 activity.pose === "mine" || activity.pose === "ponder" ? (
@@ -470,7 +475,7 @@ export function Character(props: {
           {activity.pose === "mine" || activity.pose === "ponder" || activity.pose === "sitUp" ? (
             <NuggetPile count={facts.beat % (NUGGET_SPOTS.length + 1)} />
           ) : null}
-          {placement.fishing === true ? (
+          {fishing ? (
             <FishingRod
               ref={rod}
               bobber={bobber}

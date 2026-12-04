@@ -41,9 +41,9 @@ always means work:
   for a while. It may be thinking or stuck.
 - **Standing with a `!` or `?` balloon**: it needs your approval or has a question.
 - **On the beach**: it finished. It holds its arms up for the first 5 minutes
-  after its last reply, sits for the rest of the hour, then lies down. After a
-  day it goes fishing, from the pier or the far shore. Agents that finished most
-  recently rest furthest right.
+  after its last reply, sits for the rest of the hour, then lies down. Agents
+  that finished most recently rest furthest right. When every towel and chair
+  is taken, the oldest move out along the pier and fish there.
 - **On the beach with a red `×` over its head**: the run failed.
 - **Flat out on the sand with × eyes**: the agent hit its usage limit.
 
