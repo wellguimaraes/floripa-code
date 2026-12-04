@@ -1,6 +1,7 @@
 export type ConfirmDialogRequest = {
   readonly title: string;
   readonly message?: string;
+  readonly worktreeName?: string;
   readonly cancelText?: string;
   readonly confirmText: string;
   readonly destructive?: boolean;

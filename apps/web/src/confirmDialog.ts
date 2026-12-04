@@ -8,6 +8,7 @@ export type ThemedConfirmDialogOptions = ConfirmDialogOptions & {
   readonly anchor?: Element | null;
   /** Shows a checkbox with this label; its value comes back as `remember`. */
   readonly rememberLabel?: string;
+  readonly worktreeName?: string;
 };
 
 export type ConfirmDialogResult = {
@@ -20,6 +21,7 @@ type ConfirmationRequest = {
   readonly variant: ConfirmDialogVariant;
   readonly anchor: Element | null;
   readonly rememberLabel: string | null;
+  readonly worktreeName: string | null;
 };
 
 export type ConfirmDialogState =
@@ -62,6 +64,7 @@ function confirmingState(pending: PendingConfirmation): ConfirmDialogState {
     variant: pending.variant,
     anchor: pending.anchor,
     rememberLabel: pending.rememberLabel,
+    worktreeName: pending.worktreeName,
   };
 }
 
@@ -120,6 +123,7 @@ export function requestConfirmChoice(
       variant: options?.variant ?? "default",
       anchor: options?.anchor ?? null,
       rememberLabel: options?.rememberLabel ?? null,
+      worktreeName: options?.worktreeName ?? null,
       resolve,
     } satisfies PendingConfirmation;
     if (activeConfirmation || state.status === "closing") {

@@ -4,7 +4,12 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  executeAtomQuery,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { offerArchivedWorktreeRemoval } from "@t3tools/client-runtime/state/archive-worktree";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
@@ -31,12 +36,15 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { projectEnvironment } from "../state/projects";
+import { linkedPullRequestDetailAtom } from "../state/pullRequests";
+import { environmentSnapshotAtom } from "../state/shell";
 import { threadEnvironment } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useWorldModeStore } from "../components/world/worldModeStore";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
+import { requestConfirmDialog } from "../confirmDialog";
 import { readLocalApi } from "../localApi";
 import {
   readEnvironmentSupportsAutoSettleOptOut,
@@ -468,6 +476,40 @@ export function useThreadActions() {
         failureTitle: "Failed to undo archive",
       });
 
+      if (thread.worktreePath) {
+        const { environmentId } = threadRef;
+        void offerArchivedWorktreeRemoval({
+          thread,
+          archiveSequence: archiveResult.value.sequence,
+          registry: appAtomRegistry,
+          snapshotAtom: environmentSnapshotAtom(environmentId),
+          canRemove: () =>
+            appAtomRegistry.get(vcsEnvironment.removeWorktree.permissionAtom(environmentId)),
+          readPullRequest: (input) =>
+            executeAtomQuery(
+              appAtomRegistry,
+              linkedPullRequestDetailAtom({ environmentId, input }),
+              {
+                reportFailure: false,
+              },
+            ),
+          confirm: async ({ title, worktreeName, message }) =>
+            requestConfirmDialog(`${title}\n${message}`, {
+              variant: "destructive",
+              worktreeName,
+            }) ?? false,
+          remove: (input) => removeWorktree({ environmentId, input }),
+        }).catch((error: unknown) => {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Could not delete worktree",
+              description: error instanceof Error ? error.message : "An error occurred.",
+            }),
+          );
+        });
+      }
+
       // The world moves its chat off an archived agent itself (see WorldLayout).
       if (shouldNavigateToDraft && !useWorldModeStore.getState().shown) {
         const navigationResult = await settlePromise(() =>
@@ -486,6 +528,7 @@ export function useThreadActions() {
       interruptTurnMutation,
       getCurrentRouteThreadRef,
       markThreadVisited,
+      removeWorktree,
       resolveThreadTarget,
       unarchiveThread,
     ],

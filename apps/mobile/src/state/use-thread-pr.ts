@@ -1,15 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  createLinkedPullRequestSummaryAtomFamily,
-  pullRequestDetailToVcsStatus,
-} from "@t3tools/client-runtime/state/pull-requests";
+import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import { Atom } from "effect/reactivity";
 import { useCallback, useEffect, useMemo } from "react";
 
-import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
+import { linkedPullRequestSummaryAtom } from "./pull-requests";
 import { serverEnvironment } from "./server";
 import { useEnvironmentQuery } from "./query";
 import {
@@ -18,7 +15,6 @@ import {
   type ThreadPrPresentation,
 } from "./thread-pr-presentation";
 
-const pullRequestSummaryAtom = createLinkedPullRequestSummaryAtomFamily(connectionAtomRuntime);
 const MAX_THREAD_PR_SNAPSHOTS = 500;
 
 interface ThreadPrSnapshot {
@@ -74,7 +70,7 @@ export function useThreadPr(thread: EnvironmentThreadShell): ThreadPrPresentatio
   const pullRequestSummary = useEnvironmentQuery(
     pullRequestRef === null
       ? null
-      : pullRequestSummaryAtom({
+      : linkedPullRequestSummaryAtom({
           environmentId: thread.environmentId,
           input: {
             projectId: pullRequestRef.projectId,

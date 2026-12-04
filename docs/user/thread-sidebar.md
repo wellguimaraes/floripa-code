@@ -62,6 +62,10 @@ viewing. Discarding an unsent draft from the sidebar works the same way: Undo br
 back its text and attachments. `mod+z` triggers the most recent Undo when no text field is focused; see
 [Keybindings](./keybindings.md#commands-with-special-behavior).
 
+When you archive the last unarchived thread in a worktree, Floripa Code offers to
+delete the worktree if all its linked pull requests are merged. The Git branch and
+conversation stay available. Git keeps worktrees with uncommitted changes.
+
 On web and desktop, you can also drag files from your computer onto any thread row:
 the thread opens and the files are attached in its composer, ready for
 your next message. The same per-message file limits apply as when attaching

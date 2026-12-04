@@ -3,7 +3,7 @@ import type { ConfirmDialogRequest } from "./ConfirmDialog.types";
 export interface MaterialConfirmDialogProps {
   readonly request: Pick<
     ConfirmDialogRequest,
-    "title" | "message" | "cancelText" | "confirmText" | "destructive"
+    "title" | "message" | "worktreeName" | "cancelText" | "confirmText" | "destructive"
   >;
   readonly inputInitialValue?: string;
   readonly onInputChange?: (value: string) => void;
