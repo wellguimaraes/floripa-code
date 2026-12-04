@@ -2869,6 +2869,13 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
   const folded = userMessage.attribution === "automation" || userMessage.attribution === "agent";
   const [foldExpanded, setFoldExpanded] = useState(false);
   const revealFold = useFindRevealRef(useCallback(() => setFoldExpanded(true), []));
+  // Opening a citation of this message unfolds it so the quote can be measured and highlighted.
+  const cited = ctx.citationRequest?.citation.messageId === row.message.id;
+  const [revealedForCitation, setRevealedForCitation] = useState(false);
+  if (cited !== revealedForCitation) {
+    setRevealedForCitation(cited);
+    if (cited) setFoldExpanded(true);
+  }
   const senderShell = useThreadShell(
     userMessage.attribution === "agent" && senderThreadId
       ? scopeThreadRef(ctx.activeThreadEnvironmentId, senderThreadId)
@@ -3153,13 +3160,22 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
               </div>
             ) : null}
             <div onCopyCapture={onBodyCopyCapture}>
-              <CollapsibleUserMessageBody
-                text={resolvedContext.text}
-                renderContextReference={renderContextReference}
-                skills={ctx.skills}
-                markdownCwd={ctx.markdownCwd}
-                collapsible={!folded}
-              />
+              <AssistantCitationSource
+                messageId={row.message.id}
+                {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+                itemKey={row.id}
+                request={ctx.citationRequest}
+                listRef={ctx.listRef}
+              >
+                <CollapsibleUserMessageBody
+                  text={resolvedContext.text}
+                  renderContextReference={renderContextReference}
+                  skills={ctx.skills}
+                  markdownCwd={ctx.markdownCwd}
+                  collapsible={!folded}
+                  reveal={cited}
+                />
+              </AssistantCitationSource>
             </div>
           </div>
         ) : null}
@@ -5593,11 +5609,19 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   skills: ReadonlyArray<Pick<ServerProviderSkill, "name" | "displayName">>;
   markdownCwd: string | undefined;
   footer?: ReactNode;
+  /** Expands a clipped body, e.g. while a citation of this message is being opened. */
+  reveal?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   // Find opens the body only when it selects a match in the clipped part.
   const revealForFind = useCallback(() => setExpanded(true), []);
   const findRevealRef = useFindRevealRef(revealForFind);
+  const reveal = props.reveal === true;
+  const [revealed, setRevealed] = useState(false);
+  if (reveal !== revealed) {
+    setRevealed(reveal);
+    if (reveal) setExpanded(true);
+  }
   const hasVisibleBody = props.text.trim().length > 0;
   const canCollapse =
     props.collapsible !== false && hasVisibleBody && shouldCollapseUserMessage(props.text);

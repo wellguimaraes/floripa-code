@@ -1,6 +1,6 @@
 # Messages and context
 
-Give the agent a task in the composer. Add files, quote a previous response, or
+Give the agent a task in the composer. Add files, quote a previous message, or
 include a skill when the task needs more context.
 
 Messages can contain up to 120,000 characters. Longer drafts stay in the composer
@@ -97,10 +97,10 @@ returns to the remembered selection.
 
 Leaving reasoning level or service tier unset uses the provider's own configuration.
 
-## Quote an assistant response
+## Quote a previous message
 
-On web and desktop, select text within one assistant response and choose
-**Cite in composer**. You can add a comment about the quote and write instructions
+On web and desktop, select text within one assistant response or one of your sent
+messages and choose **Cite in composer**. You can add a comment about the quote and write instructions
 around it.
 
 Select the quote in a draft or sent message to return to its source. If the source
