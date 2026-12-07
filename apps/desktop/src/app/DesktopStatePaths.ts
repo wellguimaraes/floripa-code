@@ -10,14 +10,12 @@ function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Optio
   return trimmed.length > 0 ? Option.some(trimmed) : Option.none();
 }
 
+/** `defaultBaseDir` runs only when no home is configured. */
 export function resolveDesktopBaseDir(input: {
-  readonly homeDirectory: string;
-  readonly joinPath: JoinPath;
+  readonly defaultBaseDir: () => string;
   readonly t3Home: Option.Option<string>;
 }): string {
-  return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
-    input.joinPath(input.homeDirectory, ".t3"),
-  );
+  return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), input.defaultBaseDir);
 }
 
 export function resolveDesktopStateDir(input: {
