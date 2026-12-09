@@ -634,6 +634,83 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestCrypto)),
   );
 
+  it.effect("Stop reaches a failed run's background work behind a held queue", () =>
+    Effect.gen(function* () {
+      const failedRunId = RunId.make("run-failed");
+      const failedRun: OrchestrationV2ThreadProjection["runs"][number] = {
+        id: failedRunId,
+        threadId: v2ThreadId,
+        ordinal: 1,
+        providerInstanceId: v2Projection.thread.providerInstanceId,
+        modelSelection: v2Projection.thread.modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make("message-failed"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "failed",
+        requestedAt: v2Now,
+        startedAt: v2Now,
+        completedAt: v2Now,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      const projection: OrchestrationV2ThreadProjection = {
+        ...v2Projection,
+        runs: [
+          failedRun,
+          {
+            ...failedRun,
+            id: RunId.make("run-held"),
+            ordinal: 2,
+            userMessageId: MessageId.make("message-held"),
+            status: "queued",
+            queueHeld: true,
+            queuePosition: 1,
+            startedAt: null,
+            completedAt: null,
+          },
+        ],
+        turnItems: [
+          {
+            id: TurnItemId.make("orphaned-tool"),
+            threadId: v2ThreadId,
+            runId: failedRunId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "running",
+            title: null,
+            startedAt: v2Now,
+            completedAt: null,
+            updatedAt: v2Now,
+            type: "dynamic_tool",
+            toolName: "mcp__floripa-code__t3_worktree_handoff",
+            input: {},
+          },
+        ],
+      };
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
+
+      yield* interruptThreadTurn({ threadId: v2ThreadId }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+
+      expect(commands).toEqual([
+        {
+          type: "run.interrupt",
+          commandId: expect.any(String),
+          threadId: v2ThreadId,
+          runId: failedRunId,
+          holdQueue: true,
+        },
+      ]);
+    }).pipe(Effect.provide(layerTestCrypto)),
+  );
+
   it.effect(
     "dispatches V2-native relationship and queue commands without compatibility shaping",
     () =>

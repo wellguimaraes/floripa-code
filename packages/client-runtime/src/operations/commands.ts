@@ -841,7 +841,10 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
         run.status === "waiting",
     )?.id;
     if (runId === undefined) {
-      const latestRun = projection.runs.at(-1);
+      // Queued messages never started and cannot own background work. A held
+      // queue behind a failed run must not hide that run's work (thread.stop
+      // picks the same run).
+      const latestRun = projection.runs.findLast((run) => run.status !== "queued");
       if (
         derivePendingBackgroundWork({
           latestRun,
