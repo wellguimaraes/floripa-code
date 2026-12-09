@@ -161,6 +161,8 @@ export default function WorldCanvas(props: {
   readonly onChatArchived: (ref: ScopedThreadRef) => Promise<void>;
   /** Shows only the surfaces of a thread's worktree, its chat collapsed. */
   readonly onOpenSurfaces: (ref: ScopedThreadRef) => Promise<void>;
+  /** Closes the chat and surfaces frame; a Cmd/Ctrl click on the map does this. */
+  readonly onClosePanel: () => void;
   /** The open chat is hidden behind its worktree's surfaces; clicks then leave it hidden. */
   readonly chatCollapsed: boolean;
   /** The chat panel, if open; framing the islands keeps clear of it. */
@@ -181,6 +183,7 @@ export default function WorldCanvas(props: {
     onExpand,
     onChatArchived,
     onOpenSurfaces,
+    onClosePanel,
     chatCollapsed,
     panel,
     bars,
@@ -1398,6 +1401,7 @@ export default function WorldCanvas(props: {
       setPicked(new Set());
       setNewAgent(null);
       closeManager();
+      if (selectedKey !== null && (event.metaKey || event.ctrlKey)) onClosePanel();
     }
   };
 

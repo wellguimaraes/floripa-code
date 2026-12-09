@@ -363,6 +363,7 @@ export function WorldLayout({
             onExpand={openThread}
             onChatArchived={leaveArchivedChat}
             onOpenSurfaces={openSurfaces}
+            onClosePanel={closePanel}
             chatCollapsed={chatTarget !== null && !chatShown}
             panel={readPanel}
             bars={readBars}
