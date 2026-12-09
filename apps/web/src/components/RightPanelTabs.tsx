@@ -100,6 +100,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 import { DeviceRepairInputButton } from "./device/DeviceRepairInputButton";
+import { BrowserLauncher } from "./preview/BrowserLauncher";
 import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanelShell";
 import { FaviconImage } from "./preview/PreviewFaviconIcon";
 import { previewBridge } from "./preview/previewBridge";
@@ -134,6 +135,8 @@ interface RightPanelTabsProps {
   environmentId: EnvironmentId | null;
   /** The thread beside the panel, whose linked pull requests a pull-request tab's menu acts on. */
   threadRef?: ScopedThreadRef | null;
+  /** Dev server URLs from the project's scripts, listed by the browser launcher. */
+  configuredPreviewUrls?: ReadonlyArray<string> | undefined;
   activeSurfaceId: string | null;
   pendingSurfaceIds: ReadonlySet<string>;
   previewSessions: Readonly<Record<string, PreviewSessionSnapshot>>;
@@ -1173,10 +1176,17 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   ]);
   const activeTypeAvailable = activeType !== null && surfaceTypeAvailable(activeType, props);
   // Diff is one view per worktree that opens with its type, and Files shows its tree until a
-  // file opens, so neither shows tabs then. A single pull request has no other to switch to.
+  // file opens, so neither shows tabs then. Browser shows its launcher until a tab opens. A
+  // single pull request has no other to switch to.
+  const showsBrowserLauncher =
+    activeType === "preview" &&
+    visibleSurfaces.length === 0 &&
+    activeTypeAvailable &&
+    props.threadRef != null;
   const showsTabs =
     activeType !== "diff" &&
     !(activeType === "files" && visibleSurfaces.length === 0) &&
+    !showsBrowserLauncher &&
     !(activeType === "pull-request" && visibleSurfaces.length <= 1);
   // With no tabs the row has nothing to show, unless it is also the window's title bar or holds
   // the sheet's layout controls.
@@ -1231,6 +1241,10 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
 
   /** A new tab joins the type on screen; with no type yet, the launcher picks one. */
   const addNewSurface = useEffectEvent(() => {
+    if (showsBrowserLauncher) {
+      props.onAddBrowser();
+      return;
+    }
     if (canAddToActiveType) {
       addToActiveType();
       return;
@@ -2033,7 +2047,12 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             ) : null}
           </div>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-right-panel-surface-content>
-            {props.activeSurfaceId === null && activeType !== null ? (
+            {props.activeSurfaceId === null && showsBrowserLauncher && props.threadRef ? (
+              <BrowserLauncher
+                threadRef={props.threadRef}
+                configuredUrls={props.configuredPreviewUrls}
+              />
+            ) : props.activeSurfaceId === null && activeType !== null ? (
               <RightPanelTypeEmptyState
                 type={activeType}
                 available={activeTypeAvailable}

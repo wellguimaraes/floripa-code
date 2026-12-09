@@ -4833,6 +4833,17 @@ export default function ChatView(props: ChatViewProps) {
     },
     [activeThreadRef, canOperatePreview, openPreview],
   );
+  // With no browser tab yet, a Browser entry point shows the launcher; from the launcher
+  // itself, or once a tab exists, it adds a blank tab.
+  const showOrAddBrowserSurface = useCallback(() => {
+    if (!activeThreadRef) return;
+    const store = useRightPanelStore.getState();
+    const current = selectThreadRightPanelState(store.byPanelKey, activeThreadRef);
+    const hasBrowserTab = current.surfaces.some((surface) => surface.kind === "preview");
+    const launcherShown = current.isOpen && selectActiveRightPanelType(current) === "preview";
+    if (hasBrowserTab || launcherShown) createBrowserSurface();
+    else store.activateType(activeThreadRef, "preview");
+  }, [activeThreadRef, createBrowserSurface]);
   const addDiffSurface = useCallback(() => {
     if (!activeThreadRef || !isServerThread || !isGitRepo) return;
     useDiffPanelStore.getState().selectGitScope(activeThreadRef, "branch");
@@ -5283,7 +5294,7 @@ export default function ChatView(props: ChatViewProps) {
     if (activeTabId) {
       useRightPanelStore.getState().openBrowser(activeThreadRef, activeTabId);
     } else {
-      createBrowserSurface();
+      useRightPanelStore.getState().activateType(activeThreadRef, "preview");
     }
   }, [
     activePreviewState.activeTabId,
@@ -5291,7 +5302,6 @@ export default function ChatView(props: ChatViewProps) {
     browserAvailable,
     canOperatePreview,
     closePreviewPanel,
-    createBrowserSurface,
     previewPanelOpen,
   ]);
   const addTerminalSurface = useCallback(() => {
@@ -5488,16 +5498,13 @@ export default function ChatView(props: ChatViewProps) {
         closePreviewPanel();
         return;
       }
-      // Terminal, Browser and Device start their first tab rather than showing an empty type.
+      // Terminal and Device start their first tab rather than showing an empty type. Browser
+      // shows its launcher, where picking a page starts the first tab.
       const hasTypeSurface = current.surfaces.some(
         (surface) => rightPanelSurfaceType(surface.kind) === type,
       );
       if (type === "terminal" && !hasTypeSurface && hasTerminalWriteAccess()) {
         addTerminalSurface();
-        return;
-      }
-      if (type === "preview" && !hasTypeSurface && browserAvailable && canOperatePreview) {
-        createBrowserSurface();
         return;
       }
       if (type === "device" && !hasTypeSurface) {
@@ -5518,10 +5525,7 @@ export default function ChatView(props: ChatViewProps) {
       activeThreadRef,
       addDeviceSurface,
       addTerminalSurface,
-      browserAvailable,
-      canOperatePreview,
       closePreviewPanel,
-      createBrowserSurface,
       hasTerminalWriteAccess,
       isGitRepo,
       isServerThread,
@@ -11940,6 +11944,7 @@ export default function ChatView(props: ChatViewProps) {
             surfaces={renderedRightPanelSurfaces}
             environmentId={activeThreadRef.environmentId}
             threadRef={activeThreadRef}
+            configuredPreviewUrls={configuredPreviewUrls}
             activeSurfaceId={renderedRightPanelSurface?.id ?? null}
             pendingSurfaceIds={pendingFileSurfaceIds}
             previewSessions={activePreviewState.sessions}
@@ -11961,7 +11966,7 @@ export default function ChatView(props: ChatViewProps) {
             onCloseAllSurfaces={closeAllRightPanelSurfaces}
             onMoveSurface={moveRightPanelSurface}
             onCopyFilePath={copyRightPanelFilePath}
-            onAddBrowser={() => createBrowserSurface()}
+            onAddBrowser={showOrAddBrowserSurface}
             onAddBrowserInProfile={createBrowserSurface}
             onAddTerminal={addTerminalSurface}
             onAddDiff={addDiffSurface}
@@ -12013,6 +12018,7 @@ export default function ChatView(props: ChatViewProps) {
               surfaces={renderedRightPanelSurfaces}
               environmentId={activeThreadRef.environmentId}
               threadRef={activeThreadRef}
+              configuredPreviewUrls={configuredPreviewUrls}
               activeSurfaceId={renderedRightPanelSurface?.id ?? null}
               pendingSurfaceIds={pendingFileSurfaceIds}
               previewSessions={activePreviewState.sessions}
@@ -12034,7 +12040,7 @@ export default function ChatView(props: ChatViewProps) {
               onCloseAllSurfaces={closeAllRightPanelSurfaces}
               onMoveSurface={moveRightPanelSurface}
               onCopyFilePath={copyRightPanelFilePath}
-              onAddBrowser={() => createBrowserSurface()}
+              onAddBrowser={showOrAddBrowserSurface}
               onAddBrowserInProfile={createBrowserSurface}
               onAddTerminal={addTerminalSurface}
               onAddDiff={addDiffSurface}
