@@ -293,11 +293,16 @@ function island(size: (typeof ISLAND_SIZES)[number], sizeIndex: number): WorldDe
       { when: { kid: true, status: "working" }, go: "helpers", do: "mine" },
       // Waiting on its own subagent: standing by at the pile. A kid with nothing left to do
       // rests on the beach like anyone else, even while its parent keeps working.
-      { when: { kid: true, status: "waiting", hasWorkingKids: true }, go: "helpers", do: "idle" },
+      {
+        when: { kid: true, status: ["ready", "waiting"], hasWorkingKids: true },
+        go: "helpers",
+        do: "idle",
+      },
       { when: { status: "approval" }, go: "mine", do: "idle", balloon: "approval" },
       { when: { status: "input" }, go: "mine", do: "idle", balloon: "question" },
-      // The run ended but a subagent it started is still at it: dig alongside it.
-      { when: { status: "waiting", hasWorkingKids: true }, go: "mine", do: "mine" },
+      // The run ended but a subagent it started is still at it: dig alongside it. Its session
+      // may have closed too (ready), as a subagent can run on in a session of its own.
+      { when: { status: ["ready", "waiting"], hasWorkingKids: true }, go: "mine", do: "mine" },
       // A long command still running in the background, such as a dev server, even after the
       // agent is done: sitting up at the pile, waiting it out.
       { when: { status: ["ready", "waiting"], backgroundTask: true }, go: "mine", do: "wait" },

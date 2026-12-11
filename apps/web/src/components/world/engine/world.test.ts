@@ -173,6 +173,11 @@ describe("resolveIntent", () => {
       go: "mine",
       do: "mine",
     });
+    // Its session closed while the subagent works on: still at the pile, so the subagent
+    // working beside it is not digging on the beach.
+    expect(
+      resolveIntent(character({ status: "ready", hasWorkingKids: true }), island!),
+    ).toMatchObject({ go: "mine", do: "mine" });
   });
 
   it("rests a done kid on the beach, and keeps one waiting on its own kid at the pile", () => {
@@ -180,9 +185,12 @@ describe("resolveIntent", () => {
     const kid = { kid: true, parentKey: "env:parent" };
     expect(resolveIntent(character({ ...kid, status: "ready" }), island!).go).toBe("beach");
     expect(resolveIntent(character({ ...kid, status: "waiting" }), island!).go).toBe("beach");
-    expect(
-      resolveIntent(character({ ...kid, status: "waiting", hasWorkingKids: true }), island!),
-    ).toEqual({ go: "helpers", do: "idle" });
+    for (const status of ["ready", "waiting"] as const) {
+      expect(resolveIntent(character({ ...kid, status, hasWorkingKids: true }), island!)).toEqual({
+        go: "helpers",
+        do: "idle",
+      });
+    }
   });
 });
 
