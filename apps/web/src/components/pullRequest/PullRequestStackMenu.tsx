@@ -154,7 +154,12 @@ export function PullRequestStackMenu({
         </Tooltip>
         <MenuPopup align="start">
           <MenuGroup>
-            <PullRequestStackHeader number={stack.number} notice={notice} stale={!!onRetry} />
+            <PullRequestStackHeader
+              number={stack.number}
+              url={stack.url}
+              notice={notice}
+              stale={!!onRetry}
+            />
             {onRetry ? <MenuItem onClick={onRetry}>Retry stack refresh</MenuItem> : null}
             <PullRequestStackLayers
               stack={stack}
