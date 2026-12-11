@@ -1744,6 +1744,9 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                         }
                         data-active-tab={active}
                         onMouseDown={handleTabMouseDown}
+                        // The whole tab activates, not just its title: a pull request's
+                        // `#123` title leaves most of the tab outside the title button.
+                        onClick={() => props.onActivate(surface)}
                         onAuxClick={(event) => handleTabAuxClick(event, surface)}
                         onContextMenu={(event) => void handleTabContextMenu(event, surface)}
                         className={cn(
@@ -1836,7 +1839,6 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                                       setRenamingDevice(surface.id);
                                   }}
                                   className="cursor-pointer flex min-w-0 flex-1 items-center"
-                                  onClick={() => props.onActivate(surface)}
                                 >
                                   <span className="truncate">{title}</span>
                                 </button>
@@ -1860,7 +1862,10 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                             type="button"
                             className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
                             aria-label={`Close ${title}`}
-                            onClick={(event) => props.onCloseSurface(surface, event.currentTarget)}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              props.onCloseSurface(surface, event.currentTarget);
+                            }}
                           >
                             <X className="size-3" />
                           </button>
