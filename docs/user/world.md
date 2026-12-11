@@ -69,6 +69,11 @@ as ×4. Clicking the copy opens the subagent that most needs attention. The copy
 stays by the pile while the agent is busy, and sits next to the agent on the
 beach.
 
+To make subagents agents of their own, right-click the agent or its copy and
+choose **Break out subagents**. Only finished subagents break out, and they stay
+out. A subagent the provider started by itself, such as one from Claude's Agent
+tool, still cannot take messages.
+
 ## Open the world
 
 The world is where your threads live: it fills the window, with no sidebar. Use
