@@ -2623,6 +2623,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is no longer empty.`,
         });
     }
+    if (command.type === "thread.metadata.update" && command.detachFromParent === true) {
+      const parentThreadId = thread.lineage.parentThreadId;
+      if (thread.lineage.relationshipToParent !== "subagent" || parentThreadId === null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} is not a subagent.`,
+        });
+      }
+      const records = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs", "runtimeRequests"])
+        .pipe(mapDispatchError(command));
+      const { subagents } = yield* projectionStore
+        .getThreadRecords(parentThreadId, ["subagents"])
+        .pipe(mapDispatchError(command));
+      // Delegated-task completion follows the child's lineage to its parent, so a
+      // subagent leaves only once its task is over and its result is on the parent.
+      const taskOpen = subagents.some(
+        (task) =>
+          task.childThreadId === command.threadId &&
+          (!["completed", "failed", "cancelled", "interrupted"].includes(task.status) ||
+            (task.origin === "app_owned" && task.result === null)),
+      );
+      if (taskOpen || threadHasUnfinishedWork(records)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Subagent ${command.threadId} is still working or reporting to its parent.`,
+        });
+      }
+    }
     if (command.type === "thread.archive" && thread.archivedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -3094,6 +3125,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
+            ...(command.detachFromParent === true
+              ? {
+                  lineage: {
+                    parentThreadId: null,
+                    relationshipToParent: null,
+                    rootThreadId: thread.id,
+                  },
+                }
+              : {}),
             ...(command.linkedPullRequest === undefined
               ? {}
               : {
@@ -10031,8 +10071,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * Parent thread of an app-owned delegated child, or undefined when the
-   * thread is not one. Thread lineage and fork origin are immutable, so this
-   * is safe to read without holding either thread's dispatch lock.
+   * thread is not one. Fork origin is immutable and lineage only changes when
+   * a finished child is detached (no run left to finalize), so this is safe to
+   * read without holding either thread's dispatch lock.
    */
   const appOwnedSubagentParentThreadId = (childThreadId: ThreadId) =>
     Effect.gen(function* () {

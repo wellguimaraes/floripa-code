@@ -57,6 +57,12 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "circle", attrs: { cx: "12", cy: "14", r: "8" } },
   ],
   "chevron-right": [{ tag: "path", attrs: { d: "m9 19 7-7-7-7" } }],
+  split: [
+    { tag: "path", attrs: { d: "M16 3h5v5" } },
+    { tag: "path", attrs: { d: "M8 3H3v5" } },
+    { tag: "path", attrs: { d: "M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3" } },
+    { tag: "path", attrs: { d: "m15 9 6-6" } },
+  ],
   "circle-stop": [
     { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
     { tag: "rect", attrs: { x: "9", y: "9", width: "6", height: "6", rx: "1" } },

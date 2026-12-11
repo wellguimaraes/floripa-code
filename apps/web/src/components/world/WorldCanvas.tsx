@@ -41,6 +41,7 @@ import { formatElapsedDurationLabel } from "../../timestampFormat";
 import { buildProjectGroups, selectProjectGroupingSettings } from "../../logicalProject";
 import {
   readEnvironmentSupportsTitleRegeneration,
+  readEnvironmentSupportsSubagentDetach,
   readThreadShell,
   useProjects,
   useServerConfigs,
@@ -1232,6 +1233,30 @@ export default function WorldCanvas(props: {
     }
   };
 
+  // Each finished subagent becomes an agent of its own; the server refuses busy ones.
+  const breakOut = async (subagents: ReadonlyArray<CharacterFacts>) => {
+    const results = await Promise.all(
+      subagents.map((subagent) =>
+        updateMetadata({
+          environmentId: subagent.ref.environmentId,
+          input: { threadId: subagent.ref.threadId, detachFromParent: true },
+        }),
+      ),
+    );
+    const failures = results.filter((result) => result._tag === "Failure");
+    const first = failures[0];
+    if (first === undefined) return;
+    const error = squashAtomCommandFailure(first);
+    toastManager.add({
+      type: "error",
+      title:
+        failures.length === 1
+          ? "Could not break out a subagent"
+          : `Could not break out ${failures.length} subagents`,
+      description: error instanceof Error ? error.message : undefined,
+    });
+  };
+
   // The map's menu archives only after asking, the way the chat's archive button does.
   const confirmAndArchiveAll = async (
     chosen: ReadonlyArray<WorldCharacter>,
@@ -1294,6 +1319,15 @@ export default function WorldCanvas(props: {
     const idleVisibleSubagents = visibleSubagents.filter((c) => isResting(c.facts));
     const idleHiddenSubagents = hiddenSubagents.filter(isResting);
     const idleSubagentCount = idleVisibleSubagents.length + idleHiddenSubagents.length;
+    // An agent breaks out all of its subagents; a subagent figure, the ones it stands for.
+    const family = character.facts.kid
+      ? (collapsed.subagentsOf.get(character.facts.parentKey ?? "") ?? [character.facts]).filter(
+          (fact) => !abducted.has(fact.key),
+        )
+      : members;
+    const breakable = family.filter(
+      (fact) => !["working", "approval", "input"].includes(fact.status) && !fact.hasWorkingKids,
+    );
     // The camera looks from +x+z and never turns, so x - z grows to the right of the screen.
     const screenX = (c: WorldCharacter) => c.placement.position[0] - c.placement.position[2];
     const toTheLeft = others.filter((c) => screenX(c) < screenX(character));
@@ -1317,6 +1351,18 @@ export default function WorldCanvas(props: {
                 label: regenerating ? "Regenerating…" : "Regenerate title",
                 icon: "refresh-cw",
                 disabled: regenerating,
+              },
+            ]
+          : []),
+        ...(family.length > 0 &&
+        readEnvironmentSupportsSubagentDetach(character.facts.ref.environmentId)
+          ? [
+              {
+                id: "break-out",
+                label: family.length === 1 ? "Break out subagent" : "Break out subagents",
+                icon: "split",
+                trailing: String(breakable.length),
+                disabled: breakable.length === 0,
               },
             ]
           : []),
@@ -1385,6 +1431,7 @@ export default function WorldCanvas(props: {
     else if (clicked === "archive-left") void confirmAndArchiveAll(toTheLeft);
     else if (clicked === "archive-all") void confirmAndArchiveAll([character, ...others]);
     else if (clicked === "regenerate-title") void regenerateTitle(character);
+    else if (clicked === "break-out") void breakOut(breakable);
     else if (clicked === "voice") {
       setPicked(new Set());
       setListenKey(character.facts.key);

@@ -246,6 +246,7 @@ export const make = Effect.gen(function* () {
       threadActiveReorder: true,
       threadAutoSettleOptOut: true,
       threadTitleRegeneration: true,
+      threadSubagentDetach: true,
       agentSessionImportRetitle: true,
       agentSessionImportWindow: true,
       threadVisitedTracking: true,

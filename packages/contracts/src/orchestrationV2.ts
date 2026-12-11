@@ -482,11 +482,13 @@ export type OrchestrationV2AppThread = typeof OrchestrationV2AppThread.Type;
  * A subagent the provider spawned on its own (Claude's Agent tool, Codex or
  * Cursor native subagents). The provider owns its conversation, so it cannot
  * take messages; T3 delegate_task children (`creationSource: "mcp"`) can.
+ * Only providers create threads as "provider", so one detached from its
+ * parent stays read-only.
  */
 export function isProviderNativeSubagentThread(
-  thread: Pick<OrchestrationV2AppThread, "lineage" | "creationSource">,
+  thread: Pick<OrchestrationV2AppThread, "creationSource">,
 ): boolean {
-  return thread.lineage.relationshipToParent === "subagent" && thread.creationSource === "provider";
+  return thread.creationSource === "provider";
 }
 
 export const OrchestrationV2RunStatus = Schema.Literals([
@@ -2909,6 +2911,11 @@ export const OrchestrationV2Command = Schema.Union([
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     /** Link (object) or unlink (null) a pull request (#8160); absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+    /**
+     * Turn a finished subagent into a top-level agent: its parent link is cleared for good.
+     * Rejected while it still has work or its result has not reached the parent.
+     */
+    detachFromParent: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request.link"),

@@ -169,6 +169,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Server understands regenerateTitle on thread.meta.update. Absent on
       older servers, so clients hide the action instead of sending it. */
   threadTitleRegeneration: Schema.optionalKey(Schema.Boolean),
+  /** Server understands detachFromParent on thread.meta.update. Same contract as above. */
+  threadSubagentDetach: Schema.optionalKey(Schema.Boolean),
   /** Server understands `retitle` on agent session import. */
   agentSessionImportRetitle: Schema.optionalKey(Schema.Boolean),
   /** Server understands `window` on agent session import and reports
