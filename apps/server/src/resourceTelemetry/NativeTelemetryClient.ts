@@ -1055,6 +1055,8 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
           reason: Option.getOrElse(current.lastError, () => "sidecar is not running"),
         });
       }
+      // Older v3 helpers report an invalid command as degraded telemetry.
+      if (Option.getOrUndefined(current.hello)?.capabilities.memoryPressure !== true) return null;
       const requestId = yield* crypto.randomUUIDv4.pipe(
         Effect.mapError(
           (cause) => new NativeTelemetryCommandFailed({ operation: "createRequestId", cause }),

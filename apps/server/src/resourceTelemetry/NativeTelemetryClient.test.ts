@@ -1,13 +1,21 @@
-import type { HostPowerSnapshot } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { RESOURCE_MONITOR_PROTOCOL_VERSION, type HostPowerSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Stream from "effect/Stream";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 
+import * as ServerConfig from "../config.ts";
+import * as ResourceMonitorBinary from "./ResourceMonitorBinary.ts";
 import {
+  make,
   canCommandNativeTelemetrySidecar,
   canRequestNativeTelemetryRetry,
   commitCollectionControlUpdate,
@@ -198,3 +206,63 @@ describe("commitCollectionControlUpdate", () => {
     }),
   );
 });
+
+it.live.each([false, true])("reads memory pressure only when advertised (%s)", (advertised) =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const hello = {
+      version: RESOURCE_MONITOR_PROTOCOL_VERSION,
+      type: "hello",
+      sidecarVersion: "0.1.0",
+      sidecarPid: 1,
+      platform: "macos",
+      arch: "arm64",
+      capabilities: {
+        cumulativeCpuTime: true,
+        currentCpuPercent: true,
+        residentMemory: true,
+        virtualMemory: true,
+        ioBytes: true,
+        processStartTime: true,
+        processTree: true,
+        ...(advertised ? { memoryPressure: true } : {}),
+      },
+    };
+    const script = `
+      console.log(JSON.stringify(${JSON.stringify(hello)}));
+      require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+        const { type, version, requestId } = JSON.parse(line);
+        if (type === "memoryPressure") console.log(JSON.stringify({ type, version, requestId, level: 2 }));
+      });
+    `;
+    const client = yield* make().pipe(
+      Effect.provideService(ResourceMonitorBinary.ResourceMonitorBinary, {
+        resolve: Effect.succeed(process.execPath),
+      }),
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make(() =>
+          spawner.spawn(
+            ChildProcess.make(process.execPath, ["-e", script], {
+              stdin: { stream: "pipe", endOnDone: false },
+              stdout: "pipe",
+              stderr: "pipe",
+            }),
+          ),
+        ),
+      ),
+    );
+    const { latest, changes } = yield* client.subscribeHealth;
+    if (latest.status !== "healthy") {
+      yield* Stream.runHead(Stream.filter(changes, (health) => health.status === "healthy"));
+    }
+    expect(yield* client.memoryPressureLevel).toBe(advertised ? 2 : null);
+  }).pipe(
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "pressure-capability-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+    Effect.scoped,
+  ),
+);

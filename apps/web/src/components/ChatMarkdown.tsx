@@ -1,4 +1,4 @@
-import { useNativeFileDrag } from "../useNativeFileDrag";
+import { useNativeFileDrag } from "../hooks/useNativeFileDrag";
 import { MarkdownFindContext, useFindRevealRef } from "./chat/markdownFindContext";
 import {
   buildFileLinkParentSuffixByPath,

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -95,7 +95,10 @@ export function missingWorkspaceBannerItem(input: {
 export function ThreadWorkspaceDialogHost() {
   const request = useAtomValue(threadWorkspaceDialogAtom);
   return request === null ? null : (
-    <ThreadWorkspaceDialog key={request.thread.threadId + request.mode} request={request} />
+    <ThreadWorkspaceDialog
+      key={`${scopedThreadKey(request.thread)}:${request.mode}`}
+      request={request}
+    />
   );
 }
 
@@ -132,7 +135,10 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
     choosesFolder && checkedPath !== ""
       ? filesystemEnvironment.browse({
           environmentId,
-          input: { partialPath: /[\\/]$/.test(checkedPath) ? checkedPath : `${checkedPath}/` },
+          input: {
+            limit: 1,
+            partialPath: /[\\/]$/.test(checkedPath) ? checkedPath : `${checkedPath}/`,
+          },
         })
       : null,
   );

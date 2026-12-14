@@ -3,10 +3,10 @@ import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/cont
 import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import type { DragEvent } from "react";
 
-import { toastManager } from "./components/ui/toast";
-import { isMacPlatform } from "./lib/utils";
-import { primaryEnvironmentIdAtom } from "./state/primaryEnvironment";
-import { useEnvironmentScope } from "./state/session";
+import { toastManager } from "../components/ui/toast";
+import { isMacPlatform } from "../lib/utils";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { useEnvironmentScope } from "../state/session";
 
 /**
  * Props that let a file chip be dragged into Finder on the macOS desktop app.
@@ -34,20 +34,25 @@ export function useNativeFileDrag(
       event.preventDefault();
       event.stopPropagation();
       let released = false;
-      window.addEventListener("pointerup", () => (released = true), { once: true });
+      const onRelease = () => {
+        released = true;
+      };
+      window.addEventListener("pointerup", onRelease, { once: true });
       void (async () => {
         const { path } = splitFilePathPosition(await resolvePath());
         if (released) return;
         const started = await window.desktopBridge?.startFileDrag?.({ environmentId, path });
         if (!started) throw new Error("The file is unavailable on this Mac.");
-      })().catch((error: unknown) => {
-        if (released) return;
-        toastManager.add({
-          type: "error",
-          title: "Unable to drag file",
-          description: error instanceof Error ? error.message : "An error occurred.",
-        });
-      });
+      })()
+        .catch((error: unknown) => {
+          if (released) return;
+          toastManager.add({
+            type: "error",
+            title: "Unable to drag file",
+            description: error instanceof Error ? error.message : "An error occurred.",
+          });
+        })
+        .finally(() => window.removeEventListener("pointerup", onRelease));
     },
   };
 }

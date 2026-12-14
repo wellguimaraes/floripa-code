@@ -1,5 +1,5 @@
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
-import { useNativeFileDrag } from "../../useNativeFileDrag";
+import { useNativeFileDrag } from "../../hooks/useNativeFileDrag";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { PendingApproval as ThreadPendingApproval } from "../../session-logic";
 import type { ProviderApprovalDecision, RuntimeRequestId } from "@t3tools/contracts";

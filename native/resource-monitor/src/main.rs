@@ -115,6 +115,7 @@ struct Capabilities {
     io_bytes: bool,
     process_start_time: bool,
     process_tree: bool,
+    memory_pressure: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -853,6 +854,7 @@ fn main() -> io::Result<()> {
                 io_bytes: true,
                 process_start_time: true,
                 process_tree: true,
+                memory_pressure: cfg!(target_os = "macos"),
             },
         },
     )?;

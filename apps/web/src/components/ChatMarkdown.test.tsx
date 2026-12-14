@@ -1375,7 +1375,6 @@ describe("ChatMarkdown heading ids", () => {
       "user-content-install",
       "user-content-install-2",
     ]);
-    expect(new Set(ids).size).toBe(ids.length);
   });
 });
 
@@ -1388,9 +1387,10 @@ describe("ChatMarkdown in-page links", () => {
       const container = document.createElement("div");
       document.body.append(container);
       const root = createRoot(container);
+      const originalUrl = window.location.href;
+      const originalState = window.history.state;
       window.history.replaceState(null, "", "/#/env/thread");
       const scrollIntoView = vi.fn();
-      HTMLElement.prototype.scrollIntoView = scrollIntoView;
       try {
         await act(async () => {
           root.render(
@@ -1404,6 +1404,7 @@ describe("ChatMarkdown in-page links", () => {
           );
         });
         const headings = [...container.querySelectorAll("h2")];
+        for (const heading of headings) heading.scrollIntoView = scrollIntoView;
         expect(headings.map((heading) => heading.id)).toEqual([
           "user-content-1-operating-model",
           "user-content-1-operating-model-1",
@@ -1424,6 +1425,8 @@ describe("ChatMarkdown in-page links", () => {
       } finally {
         await act(async () => root.unmount());
         container.remove();
+        window.history.replaceState(originalState, "", originalUrl);
+        vi.unstubAllGlobals();
       }
     },
   );

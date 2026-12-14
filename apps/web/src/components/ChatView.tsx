@@ -2194,6 +2194,7 @@ export default function ChatView(props: ChatViewProps) {
       ? filesystemEnvironment.browse({
           environmentId,
           input: {
+            limit: 1,
             partialPath: /[\\/]$/.test(workspacePath) ? workspacePath : `${workspacePath}/`,
           },
         })

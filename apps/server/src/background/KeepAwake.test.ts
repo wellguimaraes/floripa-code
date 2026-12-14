@@ -33,4 +33,25 @@ describe("KeepAwake.holdWhileWanted", () => {
       expect(yield* Queue.size(transitions)).toBe(0);
     }),
   );
+  it.effect("stops reading run events while disabled and resumes when enabled again", () =>
+    Effect.gen(function* () {
+      const enabled = yield* Queue.unbounded<boolean>();
+      const changes = yield* Queue.unbounded<"subscribed" | "unsubscribed">();
+      const active = Stream.fromEffect(Queue.offer(changes, "subscribed")).pipe(
+        Stream.map(() => true),
+        Stream.concat(Stream.never),
+        Stream.ensuring(Queue.offer(changes, "unsubscribed")),
+      );
+      yield* KeepAwake.activeWhileEnabled(Stream.fromQueue(enabled), active).pipe(
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      yield* Queue.offer(enabled, true);
+      expect(yield* Queue.take(changes)).toBe("subscribed");
+      yield* Queue.offer(enabled, false);
+      expect(yield* Queue.take(changes)).toBe("unsubscribed");
+      yield* Queue.offer(enabled, true);
+      expect(yield* Queue.take(changes)).toBe("subscribed");
+    }),
+  );
 });

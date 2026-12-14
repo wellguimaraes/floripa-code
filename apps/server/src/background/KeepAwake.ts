@@ -17,6 +17,16 @@ import * as Settings from "../serverSettings.ts";
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
 const RELEASE_GRACE = Duration.seconds(60);
 
+/** Subscribe to run events only while the user wants the machine kept awake. */
+export const activeWhileEnabled = <E, R>(
+  enabled: Stream.Stream<boolean, E, R>,
+  active: Stream.Stream<boolean, E, R>,
+) =>
+  enabled.pipe(
+    Stream.changes,
+    Stream.switchMap((on) => (on ? active : Stream.succeed(false))),
+  );
+
 /**
  * Runs `hold` while `wanted` is true and for `grace` after it turns false; a true inside the
  * grace keeps the same hold. `hold` runs until interrupted.
@@ -145,10 +155,9 @@ export const layer = Layer.effectDiscard(
     );
 
     yield* forkParked(
-      holdWhileWanted(
-        Stream.zipLatestWith(enabled, active, (on, busy) => on && busy),
-        hold,
-      ).pipe(Effect.catchCause((cause) => Effect.logWarning("keep-awake stopped", { cause }))),
+      holdWhileWanted(activeWhileEnabled(enabled, active), hold).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("keep-awake stopped", { cause })),
+      ),
     );
   }),
 );

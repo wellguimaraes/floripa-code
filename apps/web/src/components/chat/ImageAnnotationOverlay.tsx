@@ -239,8 +239,8 @@ async function flattenAnnotatedImage(
         : "image/png";
     const blob = await encodeCanvas(canvas, mimeType);
     if (!blob) return null;
-    return new File([blob], annotatedFileName(target.name, mimeType), {
-      type: mimeType,
+    return new File([blob], annotatedFileName(target.name, blob.type), {
+      type: blob.type,
       lastModified: Date.now(),
     });
   } finally {
