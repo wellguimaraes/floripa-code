@@ -4639,6 +4639,7 @@ const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
     }),
   ),
   Layer.provide(EffectOutbox.layer),
+  Layer.provideMerge(ThreadCommandExecutor.layer),
   Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(layerSharedApplicationDataPlaneTest),
 );
@@ -4810,83 +4811,194 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }).pipe(Effect.scoped),
   );
 
-  it.effect("repairing a missing project folder detaches the project's idle sessions", () =>
-    Effect.gen(function* () {
-      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
-      const projects = yield* ProjectService.ProjectService;
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const missing = yield* fileSystem.makeTempDirectory({ prefix: "t3-repair-missing-" });
-      const replacement = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repair-replacement-",
-      });
-      const projectId = ProjectId.make("repair-project-directory");
-      yield* projects.create({
-        commandId: CommandId.make("repair-project-create"),
-        projectId,
-        title: "Repair",
-        workspaceRoot: missing,
-      });
-      const createThread = (suffix: string) =>
-        orchestrator
-          .dispatch({
-            type: "thread.create",
-            createdBy: "user",
-            creationSource: "web",
-            commandId: CommandId.make(`repair-${suffix}-create`),
-            threadId: ThreadId.make(`repair-${suffix}`),
-            projectId,
-            title: suffix,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-          })
-          .pipe(Effect.as(ThreadId.make(`repair-${suffix}`)));
-      const failed = yield* createThread("failed");
-      const idle = yield* createThread("idle");
-      const providerSessionId = ProviderSessionId.make("repair-idle-session");
-      const now = yield* DateTime.now;
-      yield* eventSink.write({
-        commandId: CommandId.make("repair-idle-session-seed"),
-        events: [
-          {
-            id: EventId.make("repair-idle-session-event"),
-            type: "provider-session.attached",
-            threadId: idle,
+  const setupRepair = Effect.fn(function* (name: string) {
+    const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+    const projects = yield* ProjectService.ProjectService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const missing = yield* fileSystem.makeTempDirectory({ prefix: "t3-repair-missing-" });
+    const replacement = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-repair-replacement-",
+    });
+    const projectId = ProjectId.make(`repair-project-${name}`);
+    yield* projects.create({
+      commandId: CommandId.make(`repair-project-create-${name}`),
+      projectId,
+      title: "Repair",
+      workspaceRoot: missing,
+    });
+    const createThread = (suffix: string) =>
+      orchestrator
+        .dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`repair-${name}-${suffix}-create`),
+          threadId: ThreadId.make(`repair-${name}-${suffix}`),
+          projectId,
+          title: suffix,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        })
+        .pipe(Effect.as(ThreadId.make(`repair-${name}-${suffix}`)));
+    const failed = yield* createThread("failed");
+    const idle = yield* createThread("idle");
+    const providerSessionId = ProviderSessionId.make(`repair-${name}-session`);
+    const now = yield* DateTime.now;
+    yield* eventSink.write({
+      commandId: CommandId.make(`repair-${name}-session-seed`),
+      events: [
+        {
+          id: EventId.make(`repair-${name}-session-event`),
+          type: "provider-session.attached",
+          threadId: idle,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: providerSessionId,
             driver,
-            occurredAt: now,
-            payload: {
-              id: providerSessionId,
-              driver,
-              providerInstanceId: modelSelection.instanceId,
-              status: "ready",
-              cwd: missing,
-              model: modelSelection.model,
-              capabilities: CodexProviderCapabilitiesV2,
-              createdAt: now,
-              updatedAt: now,
-              lastError: null,
-            },
+            providerInstanceId: modelSelection.instanceId,
+            status: "ready",
+            cwd: missing,
+            model: modelSelection.model,
+            capabilities: CodexProviderCapabilitiesV2,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
           },
-        ],
-      });
-      yield* fileSystem.remove(missing, { recursive: true });
+        },
+      ],
+    });
+    yield* fileSystem.remove(missing, { recursive: true });
 
-      yield* workspace.moveWorkspace({
-        threadId: failed,
-        target: { type: "project-directory", path: replacement },
-      });
-
-      const sessions = (yield* orchestrator.getThreadProjection(idle)).providerSessions;
-      assert.notEqual(
-        sessions.find((session) => session.id === providerSessionId)?.status,
-        "ready",
+    const repair = workspace.moveWorkspace({
+      threadId: failed,
+      target: { type: "project-directory", path: replacement },
+    });
+    const root = projects
+      .getById(projectId)
+      .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot));
+    const oldSession = orchestrator
+      .getThreadProjection(idle)
+      .pipe(
+        Effect.map(({ providerSessions }) =>
+          providerSessions.find((session) => session.id === providerSessionId),
+        ),
       );
-      const project = yield* projects.getById(projectId);
-      assert.equal(Option.getOrUndefined(project)?.workspaceRoot, replacement);
+    return {
+      repair,
+      root,
+      oldSession,
+      missing,
+      replacement,
+      idle,
+      orchestrator,
+      eventSink,
+      createThread,
+    };
+  });
+
+  it.effect("a failed project write rolls back the session detaches and allows retry", () =>
+    Effect.gen(function* () {
+      const { repair, root, oldSession, missing, replacement } = yield* setupRepair("retry");
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TEMP TRIGGER fail_repair BEFORE UPDATE OF workspace_root ON projection_projects
+        BEGIN SELECT RAISE(ABORT, 'project write failed'); END`;
+      yield* repair.pipe(
+        Effect.flip,
+        Effect.ensuring(sql`DROP TRIGGER fail_repair`.pipe(Effect.orDie)),
+      );
+      assert.equal(yield* root, missing);
+      assert.equal((yield* oldSession)?.status, "ready");
+
+      yield* repair;
+      assert.equal(yield* root, replacement);
+      assert.isUndefined(yield* oldSession);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "a sibling turn queued during folder repair starts after its old session detaches",
+    () =>
+      Effect.gen(function* () {
+        const { repair, root, replacement, idle, oldSession, orchestrator, eventSink } =
+          yield* setupRepair("concurrent");
+        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+        const ready = yield* Deferred.make<CommandId>();
+        const queued = yield* Deferred.make<void>();
+        const commit = eventSink.commitProjectCommand;
+        const commitSpy = vi
+          .spyOn(eventSink, "commitProjectCommand")
+          .mockImplementationOnce((input) =>
+            Deferred.succeed(ready, input.commandId).pipe(
+              Effect.andThen(Deferred.await(queued)),
+              Effect.andThen(commit(input)),
+            ),
+          );
+        yield* Effect.gen(function* () {
+          const repairing = yield* repair.pipe(Effect.forkChild({ startImmediately: true }));
+          const commandId = yield* Effect.raceFirst(
+            Deferred.await(ready),
+            Fiber.join(repairing).pipe(
+              Effect.andThen(Effect.die("Repair skipped the commit barrier.")),
+            ),
+          );
+          const withLock = executor.withLock;
+          const observe: typeof withLock = (id, effect) =>
+            id === idle
+              ? Deferred.succeed(queued, undefined).pipe(Effect.andThen(withLock(id, effect)))
+              : withLock(id, effect);
+          const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observe);
+          const sent = yield* orchestrator
+            .dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("repair-concurrent-send"),
+              threadId: idle,
+              messageId: MessageId.make("repair-concurrent-send"),
+              text: "Continue.",
+              attachments: [],
+              modelSelection,
+              dispatchMode: { type: "start_immediately" },
+              createdBy: "user",
+              creationSource: "web",
+            })
+            .pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
+          yield* Fiber.join(repairing);
+          const detached = yield* eventSink.readByCommandId({ commandId }).pipe(Stream.runCollect);
+          assert.isTrue(
+            detached.some(
+              (stored) =>
+                stored.event.type === "provider-session.detached" &&
+                stored.event.threadId === idle &&
+                stored.sequence < sent.sequence,
+            ),
+          );
+          assert.equal(yield* root, replacement);
+          assert.isUndefined(yield* oldSession);
+        }).pipe(Effect.ensuring(Effect.sync(() => commitSpy.mockRestore())));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("a thread joining the project during repair forces a fresh check on retry", () =>
+    Effect.gen(function* () {
+      const { repair, root, oldSession, missing, replacement, eventSink, createThread } =
+        yield* setupRepair("join");
+      const commit = eventSink.commitProjectCommand;
+      const spy = vi
+        .spyOn(eventSink, "commitProjectCommand")
+        .mockImplementationOnce((input) =>
+          createThread("new").pipe(Effect.orDie, Effect.andThen(commit(input))),
+        );
+      yield* repair.pipe(Effect.flip, Effect.ensuring(Effect.sync(() => spy.mockRestore())));
+      assert.equal(yield* root, missing);
+      assert.equal((yield* oldSession)?.status, "ready");
+      yield* repair;
+      assert.equal(yield* root, replacement);
+      assert.isUndefined(yield* oldSession);
     }).pipe(Effect.scoped),
   );
 

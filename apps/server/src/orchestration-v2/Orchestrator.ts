@@ -135,6 +135,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
+import { planWorkspaceDetaches } from "./WorkspaceSessions.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -3830,31 +3831,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const providerContext = yield* projectionStore
         .getThreadProviderContext(command.threadId)
         .pipe(mapDispatchError(command));
-      const reason = "Workspace changed.";
-      for (const session of providerContext.providerSessions) {
-        if (session.status === "stopped" || session.status === "error") continue;
-        yield* emitEvent({
-          type: "provider-session.detached",
-          threadId: command.threadId,
-          driver: session.driver,
-          providerInstanceId: session.providerInstanceId,
-          occurredAt: now,
-          payload: { providerSessionId: session.id, detachedAt: now, reason },
-        });
-        yield* Ref.update(effects, (existing) => [
-          ...existing,
-          {
-            id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
-            commandId: command.commandId,
-            threadId: command.threadId,
-            request: {
-              type: "provider-session.detach",
-              providerSessionId: session.id,
-              detail: reason,
-            },
-          } satisfies PendingOrchestrationEffectV2,
-        ]);
-      }
+      const plan = yield* planWorkspaceDetaches({
+        commandId: command.commandId,
+        threadId: command.threadId,
+        providerSessions: providerContext.providerSessions,
+        now,
+        idAllocator,
+      }).pipe(mapDispatchError(command));
+      yield* Ref.update(events, (existing) => [...existing, ...plan.events]);
+      yield* Ref.update(effects, (existing) => [...existing, ...plan.effects]);
     },
   );
 

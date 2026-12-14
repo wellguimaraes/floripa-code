@@ -5,11 +5,13 @@ import {
   type ThreadId,
   type ThreadWorkspaceDestination,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -22,6 +24,11 @@ import {
   OrchestratorDispatchError,
   threadHasUnfinishedWork,
 } from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import {
+  planWorkspaceDetaches,
+  type WorkspaceRepair,
+} from "../orchestration-v2/WorkspaceSessions.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
@@ -73,6 +80,8 @@ export class ThreadWorkspaceService extends Context.Service<
 >()("t3/project/ThreadWorkspaceService") {}
 
 const make = Effect.gen(function* () {
+  const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -189,14 +198,11 @@ const make = Effect.gen(function* () {
   /** Why a thread cannot change folders yet, or null. A finished run's capture still reads them. */
   const moveBlocker = Effect.fn("ThreadWorkspaceService.moveBlocker")(function* (
     threadId: ThreadId,
-    options: { readonly archived: boolean },
   ) {
-    if (!options.archived) {
-      const records = yield* threads.getThreadRecords(threadId, ["runs", "runtimeRequests"], {
-        turnItemTypes: [],
-      });
-      if (threadHasUnfinishedWork(records)) return "unfinished-work" as const;
-    }
+    const records = yield* threads.getThreadRecords(threadId, ["runs", "runtimeRequests"], {
+      turnItemTypes: [],
+    });
+    if (threadHasUnfinishedWork(records)) return "unfinished-work" as const;
     return (yield* effectOutbox.hasUnsettledCheckpointCapture(threadId))
       ? ("checkpoint-capture" as const)
       : null;
@@ -218,7 +224,7 @@ const make = Effect.gen(function* () {
           reason: "This thread cannot change workspace.",
         });
       }
-      const blocker = yield* moveBlocker(threadId, { archived: false }).pipe(
+      const blocker = yield* moveBlocker(threadId).pipe(
         Effect.mapError(fail("Could not read the thread's activity.")),
       );
       if (blocker !== null) {
@@ -282,7 +288,7 @@ const make = Effect.gen(function* () {
                 : `Could not check the project directory: ${root}`,
           });
         }
-        // Every thread in the project folder detaches its sessions after the repair, so none
+        // Every active thread in the project folder detaches its sessions during repair, so none
         // may be busy. A capture can still read the folder after its thread is archived.
         const rooted = yield* threads.getShellSnapshot({ projectId }).pipe(
           Effect.map(({ threads, archivedThreads }) =>
@@ -295,50 +301,76 @@ const make = Effect.gen(function* () {
           ),
           Effect.mapError(fail("Could not read the project's threads.")),
         );
-        for (const candidate of rooted) {
-          if (candidate.id === threadId) continue;
-          const candidateBlocker = yield* moveBlocker(candidate.id, {
-            archived: candidate.archivedAt !== null,
-          }).pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
-          if (candidateBlocker !== null) {
-            return yield* new ThreadWorkspaceError({
-              reason:
-                candidateBlocker === "unfinished-work"
-                  ? `"${candidate.title}" is still working in this project. Finish or stop it first.`
-                  : `"${candidate.title}" is still saving a checkpoint. Try again after it finishes.`,
-            });
+        if (
+          !rooted.some((candidate) => candidate.id === threadId && candidate.archivedAt === null)
+        ) {
+          return yield* new ThreadWorkspaceError({
+            reason: "The thread's workspace changed. Try again.",
+          });
+        }
+        // Take the same locks as message dispatch, in a stable order across concurrent
+        // repairs. Recheck the initiating thread too, once every lock is held.
+        const repair = Effect.gen(function* () {
+          const commandId = CommandId.make(`repair-project-directory:${yield* randomId}`);
+          const now = yield* DateTime.now;
+          const events: Array<WorkspaceRepair["events"][number]> = [];
+          const effects: Array<WorkspaceRepair["effects"][number]> = [];
+          for (const candidate of rooted) {
+            const readError = fail(`Could not read "${candidate.title}".`);
+            if (candidate.archivedAt === null) {
+              const records = yield* threads
+                .getThreadRecords(candidate.id, ["runs", "runtimeRequests", "providerSessions"], {
+                  turnItemTypes: [],
+                })
+                .pipe(Effect.mapError(readError));
+              if (threadHasUnfinishedWork(records)) {
+                return yield* new ThreadWorkspaceError({
+                  reason: `"${candidate.title}" is still working in this project. Finish or stop it first.`,
+                });
+              }
+              const plan = yield* planWorkspaceDetaches({
+                commandId,
+                threadId: candidate.id,
+                providerSessions: records.providerSessions,
+                now,
+                idAllocator,
+              }).pipe(Effect.mapError(fail("Could not detach the project's sessions.")));
+              events.push(...plan.events);
+              effects.push(...plan.effects);
+            }
+            if (
+              yield* effectOutbox
+                .hasUnsettledCheckpointCapture(candidate.id)
+                .pipe(Effect.mapError(readError))
+            ) {
+              return yield* new ThreadWorkspaceError({
+                reason: `"${candidate.title}" is still saving a checkpoint. Try again after it finishes.`,
+              });
+            }
           }
-        }
-        const repaired = yield* projects
-          .update({
-            commandId: CommandId.make(`repair-project-directory:${yield* randomId}`),
-            projectId,
-            workspaceRoot: directoryTarget.path,
-          })
-          .pipe(Effect.mapError(fail("Could not change the project folder.")));
-        // Same project and path fields: the move only detaches sessions still in the old folder.
-        for (const candidate of rooted) {
-          if (candidate.archivedAt !== null) continue;
-          yield* threads
-            .dispatch({
-              type: "thread.workspace.move",
-              commandId: CommandId.make(`repair-project-directory-session:${yield* randomId}`),
-              threadId: candidate.id,
-              projectId,
-              worktreePath: null,
-              expectedProjectId: projectId,
-              expectedWorktreePath: null,
-            })
-            .pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("thread-workspace.repair-session-detach-failed", {
-                  threadId: candidate.id,
-                  cause,
-                }),
-              ),
-            );
-        }
-        return { projectId, cwd: repaired.workspaceRoot };
+          const repaired = yield* projects
+            .update(
+              {
+                commandId,
+                projectId,
+                workspaceRoot: directoryTarget.path,
+              },
+              {
+                expectedRoot: root,
+                archivedByThread: new Map(
+                  rooted.map((candidate) => [candidate.id, candidate.archivedAt !== null]),
+                ),
+                events,
+                effects,
+              },
+            )
+            .pipe(Effect.mapError(fail("Could not change the project folder. Try again.")));
+          return { projectId, cwd: repaired.workspaceRoot };
+        });
+        return yield* rooted
+          .map((candidate) => candidate.id)
+          .sort()
+          .reduceRight((effect, id) => threadCommands.withLock(id, effect), repair);
       }
       const worktreePath = yield* Effect.gen(function* () {
         if (directoryTarget?.type === "directory") {
@@ -413,4 +445,7 @@ const make = Effect.gen(function* () {
   return ThreadWorkspaceService.of({ promote, moveWorkspace });
 });
 
-export const layer = Layer.effect(ThreadWorkspaceService, make);
+export const layer = Layer.effect(ThreadWorkspaceService, make).pipe(
+  Layer.provide(ThreadCommandExecutor.layer),
+  Layer.provide(IdAllocator.layer),
+);
