@@ -22,9 +22,11 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type ProviderInteractionMode,
+  type RunId,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { nextPastedTextFileName, pastedTextDisposition } from "@t3tools/client-runtime/text-paste";
@@ -194,6 +196,8 @@ export function useThreadComposerState() {
   const uploadThreadFeedback = useAtomCommand(threadEnvironment.uploadFeedback, {
     reportFailure: false,
   });
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, "resume thread");
+  const [resumingRunId, setResumingRunId] = useState<RunId | null>(null);
   const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, {
     label: "edit queued message",
     reportFailure: false,
@@ -1050,9 +1054,54 @@ export function useThreadComposerState() {
     [selectedEnvironmentRuntime?.serverConfig, selectedThread?.modelSelection, selectedThreadKey],
   );
 
+  // The latest executed run, when it ended interrupted; the server only accepts
+  // a manual continuation of that run.
+  const resumableRunId = useMemo(() => {
+    const runs = selectedThreadProjection?.projection.runs;
+    const run = runs ? latestExecutedRun(runs) : null;
+    return run?.status === "interrupted" && run.id !== resumingRunId ? run.id : null;
+  }, [selectedThreadProjection, resumingRunId]);
+  const onResumeInterruptedRun = useCallback(async () => {
+    if (
+      resumableRunId === null ||
+      !selectedThreadShell ||
+      runtimeMode === null ||
+      interactionMode === null
+    ) {
+      return;
+    }
+    setResumingRunId(resumableRunId);
+    try {
+      const metadata = makeQueuedMessageMetadata();
+      await startTurn({
+        environmentId: selectedThreadShell.environmentId,
+        input: {
+          commandId: CommandId.make(metadata.commandId),
+          creationSource: "mobile",
+          threadId: selectedThreadShell.id,
+          manualContinuationOfRunId: resumableRunId,
+          message: {
+            messageId: MessageId.make(metadata.messageId),
+            role: "user",
+            text: "Continue where you left off.",
+            attachments: [],
+          },
+          runtimeMode,
+          interactionMode,
+          dispatchMode: "start",
+          createdAt: metadata.createdAt,
+        },
+      });
+    } finally {
+      setResumingRunId(null);
+    }
+  }, [interactionMode, resumableRunId, runtimeMode, selectedThreadShell, startTurn]);
+
   return {
     feedbackSubmissions,
     dismissFeedback,
+    resumableRunId,
+    onResumeInterruptedRun,
     selectedThreadFeed,
     selectedThreadActivityRun,
     selectedThreadQueueCount,

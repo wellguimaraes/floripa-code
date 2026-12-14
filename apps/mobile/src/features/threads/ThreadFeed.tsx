@@ -287,6 +287,8 @@ export interface ThreadFeedProps {
   readonly contentPresentation: ThreadContentPresentation;
   readonly agentLabel: string;
   readonly latestRun: ThreadFeedLatestRun | null;
+  /** Set when the latest run ended interrupted; draws Resume under the last row. */
+  readonly onResume?: () => void;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
@@ -3062,12 +3064,20 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ) : props.setupWorkingStartedAt && info.index === setupAnchorIndex ? (
             <WorktreeWorkingHeader startedAt={props.setupWorkingStartedAt} />
           ) : null}
+          {props.onResume &&
+          props.queuedMessages.length === 0 &&
+          info.index === presentedFeed.length - 1 ? (
+            <ThreadFeedResumeControl onResume={props.onResume} />
+          ) : null}
         </ThreadMediaVisibility>
       </Animated.View>
     ),
     [
       props.worktreeSetup,
       props.setupWorkingStartedAt,
+      props.onResume,
+      props.queuedMessages.length,
+      presentedFeed.length,
       props.threadId,
       setupAnchorIndex,
       props.dispatchingMessageId,
@@ -3291,6 +3301,24 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     </PresentationSource>
   );
 });
+
+function ThreadFeedResumeControl(props: { readonly onResume: () => void }) {
+  const theme = useUniwindTheme();
+  const accentColor = theme["--color-primary"];
+  return (
+    <View className="mb-3 items-center px-2">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Resume interrupted run"
+        onPress={props.onResume}
+        className="min-h-9 flex-row items-center justify-center gap-2 rounded-full border border-border/60 bg-surface/80 px-4 py-2"
+      >
+        <SymbolView name="play" size={12} tintColor={accentColor} type="monochrome" />
+        <Text className="text-sm font-medium text-foreground">Resume</Text>
+      </Pressable>
+    </View>
+  );
+}
 
 function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
   const theme = useUniwindTheme();

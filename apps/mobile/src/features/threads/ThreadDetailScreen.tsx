@@ -22,6 +22,7 @@ import type {
   ModelSelection,
   ProviderApprovalDecision,
   ProviderInteractionMode,
+  RunId,
   RuntimeMode,
   RuntimeRequestId,
   ServerConfig as T3ServerConfig,
@@ -164,6 +165,9 @@ export interface ThreadDetailScreenProps {
   readonly onDismissFeedback: (id: MessageId) => void;
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly activityRun: ThreadFeedLatestRun | null;
+  /** The latest run, when it ended interrupted and can be resumed. */
+  readonly resumableRunId: RunId | null;
+  readonly onResumeInterruptedRun: () => void;
   readonly activeWorkStartedAt: string | null;
   /** The live work is a provider-native subagent's runless root turn. */
   readonly runlessWorkActive?: boolean;
@@ -1169,6 +1173,9 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
               agentLabel={agentLabel}
               threadTitle={props.selectedThread.title}
               latestRun={props.activityRun}
+              {...(props.canOperateThread && !isProviderSubagent && props.resumableRunId !== null
+                ? { onResume: props.onResumeInterruptedRun }
+                : {})}
               activeWorkStartedAt={props.activeWorkStartedAt}
               runlessWorkActive={props.runlessWorkActive ?? false}
               listRef={listRef}
