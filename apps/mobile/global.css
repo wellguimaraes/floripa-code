@@ -14,9 +14,10 @@
 /* ─── Typography ────────────────────────────────────────────────────── */
 @theme {
   /* Keep these native family names aligned with app.config.ts. */
-  --font-sans: "DMSans-Regular";
-  --font-medium: "DMSans-Medium";
-  --font-bold: "DMSans-Bold";
+  --font-sans: "Roboto-Regular";
+  --font-medium: "Roboto-Medium";
+  --font-semibold: "Roboto-SemiBold";
+  --font-bold: "Roboto-Bold";
 
   /* Keep this scale aligned with src/lib/typography.ts for native style props. */
   --text-3xs: 11px;
@@ -42,6 +43,10 @@
 /* ─── Custom utilities ──────────────────────────────────────────────── */
 @utility font-t3-medium {
   font-family: var(--font-medium);
+}
+
+@utility font-t3-semibold {
+  font-family: var(--font-semibold);
 }
 
 @utility font-t3-bold {
