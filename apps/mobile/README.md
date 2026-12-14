@@ -90,6 +90,20 @@ FLORIPACODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.floripacode \
 vp run ios:release
 ```
 
+Build a self-contained Android release APK to install directly on a phone (needs JDK 17 and an
+Android SDK in `ANDROID_HOME`):
+
+```bash
+vp run android:apk
+adb install -r android/app/build/outputs/apk/release/app-release.apk
+```
+
+It builds the production variant unless `APP_VARIANT` says otherwise. Set
+`FLORIPACODE_ANDROID_KEYSTORE`, `FLORIPACODE_ANDROID_KEYSTORE_PASSWORD`, and
+`FLORIPACODE_ANDROID_KEY_ALIAS` to sign with your own key. Android installs an update only when it is
+signed with the same key as the installed app. Local builds have no OTA update source unless
+`FLORIPACODE_EAS_PROJECT_ID` names an EAS project you own.
+
 Build and run the local iOS preview app:
 
 ```bash
