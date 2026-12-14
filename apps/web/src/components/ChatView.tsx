@@ -8439,6 +8439,10 @@ export default function ChatView(props: ChatViewProps) {
       });
     }
   };
+  // The timeline's Resume button needs a stable callback so its row context stays memoized.
+  const onResumeRef = useRef(onResume);
+  onResumeRef.current = onResume;
+  const onTimelineResume = useCallback(() => void onResumeRef.current(), []);
 
   const onSend = async (
     e?: { preventDefault: () => void },
@@ -11376,7 +11380,12 @@ export default function ChatView(props: ChatViewProps) {
                   onCancelWorktreeSetup={onCancelWorktreeSetup}
                   {...(paintOnlyDisplayedTimeline
                     ? {}
-                    : { retryableWorkspacePreparationRunIds, onRetryWorkspacePreparation })}
+                    : {
+                        retryableWorkspacePreparationRunIds,
+                        onRetryWorkspacePreparation,
+                        resumableRunId: isResuming ? null : resumableRunId,
+                        onResume: onTimelineResume,
+                      })}
                   {...(draftId ? { onWorktreeSetupWorkLocally } : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
                   isPreparingWorktree={!paintOnlyDisplayedTimeline && isPreparingWorktree}

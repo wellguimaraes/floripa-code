@@ -40,6 +40,7 @@ import {
   GitForkIcon,
   MessageSquareIcon,
   MinusIcon,
+  PlayIcon,
   XIcon,
 } from "lucide-react";
 
@@ -78,6 +79,8 @@ export function V2LifecycleRow(props: {
   readonly providerStatuses: ReadonlyArray<ServerProvider>;
   readonly runs: ReadonlyArray<HandoffTimelineRun>;
   readonly onOpenThread: (threadId: ThreadId) => void;
+  /** Set only on the latest interrupted run's divider. */
+  readonly onResume?: (() => void) | null | undefined;
 }) {
   const { item } = props;
   if (item.type === "run_interrupt_request") {
@@ -106,6 +109,14 @@ export function V2LifecycleRow(props: {
         detail={item.message}
         tone="danger"
         icon={XIcon}
+        trailing={
+          props.onResume ? (
+            <Button size="xs" variant="outline" onClick={props.onResume}>
+              <PlayIcon />
+              Resume
+            </Button>
+          ) : null
+        }
       />
     );
   }

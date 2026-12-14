@@ -393,6 +393,9 @@ interface TimelineRowSharedState {
   onCancelWorktreeSetup: (() => void) | null;
   retryableWorkspacePreparationRunIds: ReadonlySet<RunId>;
   onRetryWorkspacePreparation: ((runId: RunId) => void) | null;
+  /** The interrupted run that Resume continues; its "Run interrupted" divider carries the action. */
+  resumableRunId: RunId | null;
+  onResume: (() => void) | null;
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
@@ -532,6 +535,8 @@ interface MessagesTimelineProps {
   /** Runs whose failed workspace preparation can be retried, keyed by run id. */
   retryableWorkspacePreparationRunIds?: ReadonlySet<RunId>;
   onRetryWorkspacePreparation?: (runId: RunId) => void;
+  resumableRunId?: RunId | null;
+  onResume?: () => void;
   onWorktreeSetupWorkLocally?: () => void;
   onOpenWorktreeSetupTerminal?: (terminalId: string) => void;
   isPreparingWorktree?: boolean;
@@ -649,6 +654,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onCancelWorktreeSetup,
   retryableWorkspacePreparationRunIds = EMPTY_RUN_IDS,
   onRetryWorkspacePreparation,
+  resumableRunId = null,
+  onResume,
   onWorktreeSetupWorkLocally,
   onOpenWorktreeSetupTerminal,
   isPreparingWorktree = false,
@@ -1371,6 +1378,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onCancelWorktreeSetup: onCancelWorktreeSetup ?? null,
     retryableWorkspacePreparationRunIds,
     onRetryWorkspacePreparation: onRetryWorkspacePreparation ?? null,
+    resumableRunId,
+    onResume: onResume ?? null,
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     workGroupViewState,
@@ -1763,6 +1772,8 @@ function useTimelineRowSharedState(
     onCancelWorktreeSetup,
     retryableWorkspacePreparationRunIds,
     onRetryWorkspacePreparation,
+    resumableRunId,
+    onResume,
     onWorktreeSetupWorkLocally,
     onOpenWorktreeSetupTerminal,
     workGroupViewState,
@@ -1807,6 +1818,8 @@ function useTimelineRowSharedState(
       onCancelWorktreeSetup,
       retryableWorkspacePreparationRunIds,
       onRetryWorkspacePreparation,
+      resumableRunId,
+      onResume,
       onWorktreeSetupWorkLocally,
       onOpenWorktreeSetupTerminal,
       workGroupViewState,
@@ -1848,6 +1861,8 @@ function useTimelineRowSharedState(
       onCancelWorktreeSetup,
       retryableWorkspacePreparationRunIds,
       onRetryWorkspacePreparation,
+      resumableRunId,
+      onResume,
       onWorktreeSetupWorkLocally,
       onOpenWorktreeSetupTerminal,
       workGroupViewState,
@@ -2054,6 +2069,8 @@ export function InlineTimelineRows({
     onCancelWorktreeSetup: null,
     retryableWorkspacePreparationRunIds: EMPTY_RUN_IDS,
     onRetryWorkspacePreparation: null,
+    resumableRunId: null,
+    onResume: null,
     onWorktreeSetupWorkLocally: null,
     onOpenWorktreeSetupTerminal: null,
     workGroupViewState,
@@ -3971,6 +3988,13 @@ function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event"
         providerStatuses={ctx.providerStatuses}
         runs={ctx.runs}
         onOpenThread={ctx.onOpenThread}
+        onResume={
+          item.type === "run_interrupt_result" &&
+          item.runId !== null &&
+          item.runId === ctx.resumableRunId
+            ? ctx.onResume
+            : null
+        }
       />
     );
   }
