@@ -8,7 +8,10 @@ import {
   snoozeWakeLabel,
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import {
@@ -18,6 +21,7 @@ import {
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  getThreadSortTimestamp,
   sortActiveThreadsByOrderKey,
   resolveSettledThreadTimestamp,
   sortPinnedThreadsByOrderKey,
@@ -160,27 +164,6 @@ export function resolveThreadListV2SnoozeGateExpiryMs(
 // the iPad sidebar so both page identically.
 export const THREAD_LIST_V2_SETTLED_INITIAL_COUNT = 10;
 export const THREAD_LIST_V2_SETTLED_PAGE_COUNT = 25;
-
-/**
- * Completed-but-not-yet-seen, mirroring the web sidebar's
- * hasUnseenCompletion. The visited watermark is server state
- * (thread.lastVisitedAt), so the marker agrees across web and mobile.
- * Never-visited threads count as read — a fresh environment must not light
- * up its whole history — and pre-tracking servers (field absent) never
- * report unread.
- */
-export function threadHasUnseenCompletion(
-  thread: Pick<EnvironmentThreadShell, "latestRun" | "lastVisitedAt">,
-): boolean {
-  const completedAt = thread.latestRun?.completedAt;
-  if (!completedAt) return false;
-  const completedAtMs = Date.parse(completedAt);
-  if (Number.isNaN(completedAtMs)) return false;
-  if (!thread.lastVisitedAt) return false;
-  const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
-  if (Number.isNaN(lastVisitedAtMs)) return true;
-  return completedAtMs > lastVisitedAtMs;
-}
 
 export function resolveThreadListV2Status(
   thread: Pick<EnvironmentThreadShell, "hasPendingApprovals" | "hasPendingUserInput" | "runtime">,
@@ -329,6 +312,10 @@ export interface ThreadListV2ThreadListItem {
       availability without changing any shell. */
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
+  /** Set under a project header, which already names the project. */
+  readonly inProjectGroup?: boolean;
+  /** Closes its project card: the bottom corners round. */
+  readonly lastInProjectGroup?: boolean;
 }
 
 export interface ThreadListV2PendingListItem {
@@ -372,7 +359,39 @@ export interface ThreadListV2SettledShelfListItem {
   readonly disabled: boolean;
 }
 
+/** Collapsible project header used while the list is grouped by project. */
+export interface ThreadListV2ProjectGroupListItem {
+  readonly type: "v2-project-group";
+  readonly key: string;
+  readonly groupKey: string;
+  readonly title: string;
+  /** Representative project, for the favicon. */
+  readonly project: EnvironmentProject | null;
+  /** Wears the app icon instead of the project's favicon. */
+  readonly mainland: boolean;
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly disabled: boolean;
+  /** No rows follow it, so the header is the whole card. */
+  readonly lastInProjectGroup: boolean;
+  /** Threads with an agent at work, hidden ones included. */
+  readonly busyCount: number;
+  /** Time since the project's latest user message, against the list clock. */
+  readonly timeLabel: string;
+}
+
+/** Reveals or hides the threads past a project group's first few. */
+export interface ThreadListV2ProjectGroupMoreListItem {
+  readonly type: "v2-project-group-more";
+  readonly key: string;
+  readonly groupKey: string;
+  readonly hiddenCount: number;
+  readonly revealed: boolean;
+}
+
 export type ThreadListV2ListItem =
+  | ThreadListV2ProjectGroupListItem
+  | ThreadListV2ProjectGroupMoreListItem
   | ThreadListV2ThreadListItem
   | ThreadListV2PendingListItem
   | ThreadListV2WorkingShelfListItem
@@ -385,6 +404,8 @@ export function isThreadListV2ListItem(value: {
   readonly type: string;
 }): value is ThreadListV2ListItem {
   return (
+    value.type === "v2-project-group" ||
+    value.type === "v2-project-group-more" ||
     value.type === "v2-thread" ||
     value.type === "v2-pending" ||
     value.type === "v2-working-shelf" ||
@@ -405,6 +426,27 @@ export function threadListV2ListItemsAreEqual(
   item: ThreadListV2ListItem,
 ): boolean {
   switch (item.type) {
+    case "v2-project-group":
+      return (
+        previous.type === "v2-project-group" &&
+        previous.key === item.key &&
+        previous.title === item.title &&
+        previous.project === item.project &&
+        previous.mainland === item.mainland &&
+        previous.count === item.count &&
+        previous.expanded === item.expanded &&
+        previous.disabled === item.disabled &&
+        previous.lastInProjectGroup === item.lastInProjectGroup &&
+        previous.busyCount === item.busyCount &&
+        previous.timeLabel === item.timeLabel
+      );
+    case "v2-project-group-more":
+      return (
+        previous.type === "v2-project-group-more" &&
+        previous.key === item.key &&
+        previous.hiddenCount === item.hiddenCount &&
+        previous.revealed === item.revealed
+      );
     case "v2-thread":
       return (
         previous.type === "v2-thread" &&
@@ -419,7 +461,9 @@ export function threadListV2ListItemsAreEqual(
         previous.showTrailingDivider === item.showTrailingDivider &&
         previous.hasQueuedMessages === item.hasQueuedMessages &&
         previous.canMoveUp === item.canMoveUp &&
-        previous.canMoveDown === item.canMoveDown
+        previous.canMoveDown === item.canMoveDown &&
+        previous.inProjectGroup === item.inProjectGroup &&
+        previous.lastInProjectGroup === item.lastInProjectGroup
       );
     case "v2-pending":
       return (
@@ -463,11 +507,7 @@ function resolveThreadListV2ItemTimeLabel(
 ): string {
   const { thread, variant, snoozed } = item;
   if (showSnoozeWakeLabel) return "";
-  if (
-    variant === "card" &&
-    (resolveThreadListV2Status(thread) !== "ready" || threadHasUnseenCompletion(thread))
-  )
-    return "";
+  if (variant === "card" && resolveThreadListV2Status(thread) !== "ready") return "";
   const settledTimestamp =
     variant === "slim" && !snoozed ? resolveSettledThreadTimestamp(thread) : null;
   return relativeTime(
@@ -596,8 +636,12 @@ export function buildThreadListV2ListItems(input: {
     });
     result.push(...threadItems.slice(settledShelfHeaderIndex));
   }
-  // Hairlines depend on the final neighbour, so they are stamped after the
-  // splice: a recycled cell only re-renders when its divider actually flips.
+  return stampThreadListV2Dividers(result);
+}
+
+// Hairlines depend on the final neighbour, so they are stamped after the
+// splice: a recycled cell only re-renders when its divider actually flips.
+function stampThreadListV2Dividers(result: ThreadListV2ListItem[]): ThreadListV2ListItem[] {
   return result.map((entry, index) => {
     if (entry.type !== "v2-thread" && entry.type !== "v2-pending") return entry;
     const next = result[index + 1];
@@ -607,6 +651,138 @@ export function buildThreadListV2ListItems(input: {
       ? entry
       : { ...entry, showTrailingDivider };
   });
+}
+
+/** Threads a project group shows before its "more threads" row. */
+export const THREAD_LIST_V2_PROJECT_GROUP_PREVIEW_COUNT = 3;
+
+export interface ThreadListV2ProjectGroup {
+  readonly key: string;
+  readonly title: string;
+  readonly project: EnvironmentProject | null;
+  readonly mainland?: boolean;
+  /** Member project keys, `environmentId:projectId`. */
+  readonly projectKeys: ReadonlyArray<string>;
+}
+
+/**
+ * Regroups every thread row of a built list under project headers, so the
+ * Working, Snoozed and Settled shelves disappear: build the list with every
+ * shelf expanded and no settled limit first. Pinned threads lead their
+ * project, then threads follow the latest user message, so the saved
+ * arrangement does not apply and rows cannot move. Pending rows follow the
+ * groups. A collapsed group still shows the selected thread so a split-view
+ * detail keeps its navigation row.
+ */
+export function groupThreadListV2ListItemsByProject(input: {
+  readonly items: ReadonlyArray<ThreadListV2ListItem>;
+  readonly groups: ReadonlyArray<ThreadListV2ProjectGroup>;
+  readonly collapsedGroupKeys: ReadonlySet<string>;
+  readonly selectedThreadKey?: string | null;
+  readonly disabled?: boolean;
+  /** Groups showing every thread instead of the first few. */
+  readonly revealedGroupKeys?: ReadonlySet<string>;
+}): ThreadListV2ListItem[] {
+  const previewCount = THREAD_LIST_V2_PROJECT_GROUP_PREVIEW_COUNT;
+  const threadItems = input.items.filter(
+    (item): item is ThreadListV2ThreadListItem => item.type === "v2-thread",
+  );
+  const pendingItems = input.items.filter((item) => item.type === "v2-pending");
+
+  const groupByProjectKey = new Map<string, ThreadListV2ProjectGroup>();
+  for (const group of input.groups) {
+    for (const projectKey of group.projectKeys) groupByProjectKey.set(projectKey, group);
+  }
+  const buckets = new Map<
+    string,
+    {
+      group: ThreadListV2ProjectGroup;
+      latest: number;
+      entries: Array<{ item: ThreadListV2ThreadListItem; timestamp: number }>;
+    }
+  >();
+  for (const item of threadItems) {
+    const { thread } = item.item;
+    const projectKey = `${thread.environmentId}:${thread.projectId}`;
+    const group = groupByProjectKey.get(projectKey) ?? {
+      key: projectKey,
+      title: "Unknown project",
+      project: null,
+      projectKeys: [projectKey],
+    };
+    const timestamp = getThreadSortTimestamp(thread, "updated_at");
+    const bucket = buckets.get(group.key) ?? {
+      group,
+      latest: Number.NEGATIVE_INFINITY,
+      entries: [],
+    };
+    bucket.latest = Math.max(bucket.latest, timestamp);
+    bucket.entries.push({
+      item: { ...item, canMoveUp: false, canMoveDown: false, inProjectGroup: true },
+      timestamp,
+    });
+    buckets.set(group.key, bucket);
+  }
+
+  const grouped: ThreadListV2ListItem[] = [];
+  const orderedBuckets = [...buckets.values()].sort(
+    (left, right) =>
+      right.latest - left.latest || left.group.title.localeCompare(right.group.title),
+  );
+  for (const { group, entries, latest } of orderedBuckets) {
+    const expanded = !input.collapsedGroupKeys.has(group.key);
+    const headerIndex = grouped.length;
+    grouped.push({
+      type: "v2-project-group",
+      key: `v2-project-group:${group.key}`,
+      groupKey: group.key,
+      title: group.title,
+      project: group.project,
+      mainland: group.mainland === true,
+      count: entries.length,
+      expanded,
+      disabled: input.disabled === true,
+      lastInProjectGroup: false,
+      busyCount: entries.filter(
+        ({ item }) => resolveThreadListV2Status(item.item.thread) === "working",
+      ).length,
+      timeLabel: Number.isFinite(latest) ? relativeTime(new Date(latest).toISOString()) : "",
+    });
+    entries.sort(
+      (left, right) =>
+        Number(right.item.item.pinned) - Number(left.item.item.pinned) ||
+        right.timestamp - left.timestamp ||
+        left.item.key.localeCompare(right.item.key),
+    );
+    const revealed = input.revealedGroupKeys?.has(group.key) === true;
+    let hiddenCount = 0;
+    entries.forEach(({ item }, index) => {
+      const { thread } = item.item;
+      const selected = `${thread.environmentId}:${thread.id}` === input.selectedThreadKey;
+      if (selected || (expanded && (revealed || index < previewCount))) {
+        grouped.push(item);
+      } else if (expanded) {
+        hiddenCount += 1;
+      }
+    });
+    if (expanded && (hiddenCount > 0 || (revealed && entries.length > previewCount))) {
+      grouped.push({
+        type: "v2-project-group-more",
+        key: `v2-project-group-more:${group.key}`,
+        groupKey: group.key,
+        hiddenCount,
+        revealed,
+      });
+    }
+    // Each group draws as one card; its last row rounds the bottom corners.
+    const last = grouped[grouped.length - 1]!;
+    if (grouped.length - 1 === headerIndex && last.type === "v2-project-group") {
+      grouped[headerIndex] = { ...last, lastInProjectGroup: true };
+    } else if (last.type === "v2-thread") {
+      grouped[grouped.length - 1] = { ...last, lastInProjectGroup: true };
+    }
+  }
+  return stampThreadListV2Dividers([...grouped, ...pendingItems]);
 }
 
 // Streams update a few unsettled rows, so most rebuilds classify the same

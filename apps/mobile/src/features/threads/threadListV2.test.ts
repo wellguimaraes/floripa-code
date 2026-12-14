@@ -31,6 +31,7 @@ import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
   getThreadListV2OrderedSection,
+  groupThreadListV2ListItemsByProject,
   isThreadListV2ListItem,
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SnoozeGateExpiryMs,
@@ -38,7 +39,6 @@ import {
   resolveThreadListV2SwipeActions,
   sortThreadsForListV2,
   threadListV2ListItemsAreEqual,
-  threadHasUnseenCompletion,
   type ThreadListV2ListItem,
 } from "./threadListV2";
 
@@ -195,7 +195,6 @@ describe("resolveThreadListV2Status", () => {
       );
 
       expect(resolveThreadListV2Status(thread)).toBe(status);
-      expect(threadHasUnseenCompletion(thread)).toBe(true);
     },
   );
 
@@ -2085,27 +2084,6 @@ describe("thread list v2 minute tick invalidation", () => {
     }
   });
 
-  it("keeps unread completion labels stable across a minute tick", () => {
-    const unread = makeThread({
-      id: ThreadId.make("tick-unread"),
-      title: "Unread completion",
-      lastVisitedAt: isoAt(BASE_MS - 10 * MINUTE_MS),
-      latestRun: {
-        runId: RunId.make("tick-unread-run"),
-        status: "completed",
-        requestedAt: isoAt(BASE_MS - 6 * MINUTE_MS),
-        startedAt: isoAt(BASE_MS - 6 * MINUTE_MS),
-        completedAt: isoAt(BASE_MS - 5 * MINUTE_MS),
-        assistantMessageId: null,
-      },
-    });
-    const options = { snoozeEnvironmentIds: new Set<EnvironmentId>() };
-    const first = buildTickList([unread], BASE_MS, [], options)[0]!;
-    const next = buildTickList([unread], BASE_MS + MINUTE_MS, [], options)[0]!;
-    expect(first.type === "v2-thread" && first.timeLabel).toBe("");
-    expect(threadListV2ListItemsAreEqual(first, next)).toBe(true);
-  });
-
   it("keeps hour-granularity rows stable across a minute tick when they carry no snooze menu", () => {
     vi.useFakeTimers();
     try {
@@ -2435,5 +2413,149 @@ describe("Working section beta", () => {
       "v2-settled-shelf",
       "settled",
     ]);
+  });
+});
+
+describe("groupThreadListV2ListItemsByProject", () => {
+  const projectA = ProjectId.make("project-a");
+  const projectB = ProjectId.make("project-b");
+  const thread = (
+    id: string,
+    projectId: ProjectId,
+    latestUserMessageAt: string,
+    extra: Partial<EnvironmentThreadShell> = {},
+  ) =>
+    makeThread({
+      id: ThreadId.make(id),
+      title: id,
+      projectId,
+      latestUserMessageAt,
+      ...extra,
+    });
+  const layout = buildThreadListV2Items({
+    threads: [
+      thread("a-old", projectA, "2026-06-01T01:00:00.000Z"),
+      thread("b-new", projectB, "2026-06-01T05:00:00.000Z"),
+      thread("a-new", projectA, "2026-06-01T03:00:00.000Z"),
+      thread("pinned", projectA, "2026-06-01T00:00:00.000Z", {
+        pinnedAt: "2026-06-01T00:00:00.000Z",
+      }),
+      thread("settled", projectB, "2026-06-01T06:00:00.000Z", { settledOverride: "settled" }),
+    ],
+    environmentId: null,
+    searchQuery: "",
+    now: NOW,
+  });
+  const items = buildThreadListV2ListItems({
+    items: layout.items,
+    pendingTasks: [],
+    settledCount: layout.settledCount,
+    settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+  });
+  const groups = [
+    { key: "a", title: "A", project: null, projectKeys: [`${environmentId}:${projectA}`] },
+    { key: "b", title: "B", project: null, projectKeys: [`${environmentId}:${projectB}`] },
+  ];
+  // "|" marks the row that closes its project card; a more row always does.
+  const labels = (list: ReadonlyArray<ThreadListV2ListItem>) =>
+    list.map((item) =>
+      item.type === "v2-project-group"
+        ? `[${item.title} ${item.count}]${item.lastInProjectGroup ? "|" : ""}`
+        : item.type === "v2-project-group-more"
+          ? item.revealed
+            ? "(fewer)"
+            : `(${item.hiddenCount} more)`
+          : item.type === "v2-thread"
+            ? `${item.item.thread.id}${item.lastInProjectGroup ? "|" : ""}`
+            : item.type,
+    );
+
+  it("puts every thread, settled and pinned too, under its project by latest message", () => {
+    expect(
+      labels(groupThreadListV2ListItemsByProject({ items, groups, collapsedGroupKeys: new Set() })),
+    ).toEqual(["[B 2]", "settled", "b-new|", "[A 3]", "pinned", "a-new", "a-old|"]);
+  });
+
+  it("hides a collapsed project's threads except the selected one", () => {
+    const collapsed = new Set(["a"]);
+    expect(
+      labels(groupThreadListV2ListItemsByProject({ items, groups, collapsedGroupKeys: collapsed })),
+    ).toEqual(["[B 2]", "settled", "b-new|", "[A 3]|"]);
+    expect(
+      labels(
+        groupThreadListV2ListItemsByProject({
+          items,
+          groups,
+          collapsedGroupKeys: collapsed,
+          selectedThreadKey: `${environmentId}:a-old`,
+        }),
+      ),
+    ).toEqual(["[B 2]", "settled", "b-new|", "[A 3]", "a-old|"]);
+  });
+
+  it("shows the first three threads of a project behind a more row", () => {
+    const busy = buildThreadListV2Items({
+      threads: ["1", "2", "3", "4", "5"].map((hour) =>
+        thread(`a${hour}`, projectA, `2026-06-01T0${hour}:00:00.000Z`),
+      ),
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const busyItems = buildThreadListV2ListItems({ items: busy.items, pendingTasks: [] });
+    const group = (revealed: ReadonlySet<string>, selectedThreadKey?: string) =>
+      labels(
+        groupThreadListV2ListItemsByProject({
+          items: busyItems,
+          groups,
+          collapsedGroupKeys: new Set(),
+          revealedGroupKeys: revealed,
+          selectedThreadKey,
+        }),
+      );
+
+    expect(group(new Set())).toEqual(["[A 5]", "a5", "a4", "a3", "(2 more)"]);
+    expect(group(new Set(), `${environmentId}:a1`)).toEqual([
+      "[A 5]",
+      "a5",
+      "a4",
+      "a3",
+      "a1",
+      "(1 more)",
+    ]);
+    expect(group(new Set(["a"]))).toEqual(["[A 5]", "a5", "a4", "a3", "a2", "a1", "(fewer)"]);
+  });
+
+  it("counts working threads in the header, hidden ones included", () => {
+    const running = (id: string, at: string) =>
+      thread(id, projectA, at, {
+        runtime: {
+          status: "running",
+          activeRunId: null,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: "Codex",
+          lastError: null,
+          lastErrorClass: null,
+          updatedAt: NOW,
+        },
+      });
+    const layout = buildThreadListV2Items({
+      threads: [
+        running("a5", "2026-06-01T05:00:00.000Z"),
+        thread("a4", projectA, "2026-06-01T04:00:00.000Z"),
+        thread("a3", projectA, "2026-06-01T03:00:00.000Z"),
+        thread("a2", projectA, "2026-06-01T02:00:00.000Z"),
+        running("a1", "2026-06-01T01:00:00.000Z"),
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const [header] = groupThreadListV2ListItemsByProject({
+      items: buildThreadListV2ListItems({ items: layout.items, pendingTasks: [] }),
+      groups,
+      collapsedGroupKeys: new Set(),
+    });
+    expect(header?.type === "v2-project-group" && header.busyCount).toBe(2);
   });
 });

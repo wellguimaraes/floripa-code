@@ -42,6 +42,7 @@ import {
 } from "../../native/native-layout-metrics";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
+import { useServerConfigs } from "../../state/entities";
 import { useThreadSearch } from "../../state/queries";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { usePendingThreadOrder } from "../../state/thread-order";
@@ -50,6 +51,10 @@ import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import {
   ThreadListV2PendingRow,
+  ThreadListV2ProjectCardCell,
+  ThreadListV2ProjectGroupHeader,
+  ThreadListV2ProjectGroupMoreRow,
+  useThreadListV2ProjectCardCanvasColor,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
@@ -61,6 +66,7 @@ import {
   buildThreadListV2Items,
   getThreadListV2OrderedSection,
   buildThreadListV2ListItems,
+  groupThreadListV2ListItemsByProject,
   threadListV2ListItemsAreEqual,
   threadListInboxReturns,
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
@@ -376,14 +382,16 @@ export function HomeScreen(props: HomeScreenProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
 
+  const serverConfigs = useServerConfigs();
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes({
         projects: props.projects,
         environmentId: props.selectedEnvironmentId,
         projectGroupingMode: props.projectGroupingMode,
+        serverConfigs,
       }),
-    [props.projectGroupingMode, props.projects, props.selectedEnvironmentId],
+    [props.projectGroupingMode, props.projects, props.selectedEnvironmentId, serverConfigs],
   );
   const hasSearchQuery = props.searchQuery.trim().length > 0;
   const projectByKey = useMemo(() => {
@@ -503,7 +511,13 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    groupByProject,
+    collapsedProjectGroups,
+    toggleProjectGroup,
   } = useThreadListV2ShelfPreferences();
+  const cardCanvasColor = useThreadListV2ProjectCardCanvasColor(
+    primaryColumn ? "sidebar" : "screen",
+  );
   // The queued-start and snooze helpers need a clock while the list stays open.
   const [nowMinute, setNowMinute] = useState(() => new Date().toISOString().slice(0, 16));
   // Snooze wake times are second-precise; a counter bumped exactly at the
@@ -555,13 +569,15 @@ export function HomeScreen(props: HomeScreenProps) {
           queuedThreadKeys,
         }),
       });
-    // The Working beta orders the inbox by time, so only pins can move.
+    // The Working beta and project grouping order the inbox by time, so only
+    // pins can move.
     return new Map([
       ...sectionAvailability("pinned"),
-      ...(workingShelfEnabled ? [] : sectionAvailability("active")),
+      ...(workingShelfEnabled || groupByProject ? [] : sectionAvailability("active")),
     ]);
   }, [
     workingShelfEnabled,
+    groupByProject,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     props.threads,
@@ -586,16 +602,18 @@ export function HomeScreen(props: HomeScreenProps) {
       settlementEnvironmentIds,
       snoozeEnvironmentIds,
       queuedThreadKeys,
-      settledLimit: settledVisibleCount,
+      // Grouping folds every shelf into its project, so it needs every row.
+      settledLimit: groupByProject ? undefined : settledVisibleCount,
       now: new Date().toISOString(),
       workingShelfEnabled,
-      workingShelfExpanded,
+      workingShelfExpanded: groupByProject || workingShelfExpanded,
       inboxReturnAt: threadListInboxReturns.returnedAt,
-      snoozedShelfExpanded,
-      settledShelfExpanded,
+      snoozedShelfExpanded: groupByProject || snoozedShelfExpanded,
+      settledShelfExpanded: groupByProject || settledShelfExpanded,
       selectedThreadKey,
     });
   }, [
+    groupByProject,
     workingShelfEnabled,
     workingShelfExpanded,
     pendingOrder,
@@ -648,39 +666,76 @@ export function HomeScreen(props: HomeScreenProps) {
       ),
     [props.pendingTasks, props.selectedEnvironmentId, v2ScopedProjectKeys, v2SearchQuery],
   );
-  const threadListV2Items = useMemo(
-    () =>
-      buildThreadListV2ListItems({
-        items: threadListV2Layout.items,
-        pendingTasks: v2PendingTasks,
-        workingCount: threadListV2Layout.workingCount,
-        workingShelfExpanded,
-        workingShelfHeaderIndex: threadListV2Layout.workingShelfHeaderIndex,
-        snoozedCount: threadListV2Layout.snoozedCount,
-        snoozedShelfExpanded,
-        snoozedShelfHeaderIndex: threadListV2Layout.snoozedShelfHeaderIndex,
-        settledCount: threadListV2Layout.settledCount,
-        settledShelfExpanded,
-        settledShelfHeaderIndex: threadListV2Layout.settledShelfHeaderIndex,
-        snoozeLabelNow: `${nowMinute}:00.000Z`,
-        snoozeEnvironmentIds,
-        queuedThreadKeys,
-        moveAvailability: threadMoveAvailability,
-        shelfPreferencesLoading: !shelfPreferencesLoaded,
-      }),
-    [
-      nowMinute,
-      queuedThreadKeys,
-      threadMoveAvailability,
-      settledShelfExpanded,
-      shelfPreferencesLoaded,
-      snoozedShelfExpanded,
-      snoozeEnvironmentIds,
-      threadListV2Layout,
-      v2PendingTasks,
-      workingShelfExpanded,
-    ],
+  // Project groups showing every thread, kept while this list is mounted.
+  const [revealedProjectGroups, setRevealedProjectGroups] = useState<ReadonlySet<string>>(
+    () => new Set(),
   );
+  const toggleProjectGroupReveal = useCallback((groupKey: string) => {
+    setRevealedProjectGroups((current) => {
+      const next = new Set(current);
+      if (!next.delete(groupKey)) next.add(groupKey);
+      return next;
+    });
+  }, []);
+  const projectGroups = useMemo(
+    () =>
+      projectScopes.map((scope) => ({
+        key: scope.key,
+        title: scope.title,
+        project: scope.representative,
+        mainland: scope.mainland,
+        projectKeys: scope.projectRefs.map((projectRef) =>
+          scopedProjectKey(projectRef.environmentId, projectRef.projectId),
+        ),
+      })),
+    [projectScopes],
+  );
+  const threadListV2Items = useMemo(() => {
+    const items = buildThreadListV2ListItems({
+      items: threadListV2Layout.items,
+      pendingTasks: v2PendingTasks,
+      workingCount: threadListV2Layout.workingCount,
+      workingShelfExpanded,
+      workingShelfHeaderIndex: threadListV2Layout.workingShelfHeaderIndex,
+      snoozedCount: threadListV2Layout.snoozedCount,
+      snoozedShelfExpanded,
+      snoozedShelfHeaderIndex: threadListV2Layout.snoozedShelfHeaderIndex,
+      settledCount: threadListV2Layout.settledCount,
+      settledShelfExpanded,
+      settledShelfHeaderIndex: threadListV2Layout.settledShelfHeaderIndex,
+      snoozeLabelNow: `${nowMinute}:00.000Z`,
+      snoozeEnvironmentIds,
+      queuedThreadKeys,
+      moveAvailability: threadMoveAvailability,
+      shelfPreferencesLoading: !shelfPreferencesLoaded,
+    });
+    return groupByProject
+      ? groupThreadListV2ListItemsByProject({
+          items,
+          groups: projectGroups,
+          collapsedGroupKeys: collapsedProjectGroups,
+          selectedThreadKey,
+          disabled: !shelfPreferencesLoaded,
+          revealedGroupKeys: revealedProjectGroups,
+        })
+      : items;
+  }, [
+    revealedProjectGroups,
+    collapsedProjectGroups,
+    groupByProject,
+    projectGroups,
+    selectedThreadKey,
+    nowMinute,
+    queuedThreadKeys,
+    threadMoveAvailability,
+    settledShelfExpanded,
+    shelfPreferencesLoaded,
+    snoozedShelfExpanded,
+    snoozeEnvironmentIds,
+    threadListV2Layout,
+    v2PendingTasks,
+    workingShelfExpanded,
+  ]);
 
   useThreadJumpShortcuts(threadListV2Items, props.onSelectThread);
   useEffect(() => {
@@ -689,6 +744,39 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const renderV2Item = useCallback(
     ({ item }: { readonly item: ThreadListV2ListItem }) => {
+      const pane = primaryColumn ? "sidebar" : "screen";
+      if (item.type === "v2-project-group") {
+        return (
+          <ThreadListV2ProjectCardCell first last={item.lastInProjectGroup} pane={pane}>
+            <ThreadListV2ProjectGroupHeader
+              groupKey={item.groupKey}
+              title={item.title}
+              project={item.project}
+              mainland={item.mainland}
+              count={item.count}
+              busyCount={item.busyCount}
+              timeLabel={item.timeLabel}
+              expanded={item.expanded}
+              disabled={item.disabled}
+              onToggle={toggleProjectGroup}
+              pane={pane}
+            />
+          </ThreadListV2ProjectCardCell>
+        );
+      }
+      if (item.type === "v2-project-group-more") {
+        return (
+          <ThreadListV2ProjectCardCell last pane={pane}>
+            <ThreadListV2ProjectGroupMoreRow
+              groupKey={item.groupKey}
+              hiddenCount={item.hiddenCount}
+              revealed={item.revealed}
+              onToggle={toggleProjectGroupReveal}
+              pane={pane}
+            />
+          </ThreadListV2ProjectCardCell>
+        );
+      }
       if (item.type === "v2-pending") {
         const pendingScopeKey = scopedProjectKey(
           item.pendingTask.environmentId,
@@ -744,9 +832,9 @@ export function HomeScreen(props: HomeScreenProps) {
         );
       }
       const thread = item.item.thread;
-      return (
+      const row = (
         <ThreadListV2Row
-          pane={primaryColumn ? "sidebar" : "screen"}
+          pane={pane}
           selected={scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey}
           fullSwipeWidth={fullSwipeWidth}
           onNewThreadOnBranch={props.onNewThreadOnBranch}
@@ -765,6 +853,7 @@ export function HomeScreen(props: HomeScreenProps) {
           projectTitle={v2ProjectTitleByProjectKey.get(
             scopedProjectKey(thread.environmentId, thread.projectId),
           )}
+          inProjectCard={item.inProjectGroup === true}
           providerInstance={resolveProviderInstance(thread)}
           providers={providersByEnvironmentId.get(thread.environmentId)}
           environmentLabel={
@@ -792,9 +881,10 @@ export function HomeScreen(props: HomeScreenProps) {
           pinningSupported={pinningEnvironmentIds.has(thread.environmentId)}
           autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
           reorderSupported={
-            item.item.pinned
+            item.inProjectGroup !== true &&
+            (item.item.pinned
               ? pinReorderEnvironmentIds.has(thread.environmentId)
-              : !workingShelfEnabled && activeReorderEnvironmentIds.has(thread.environmentId)
+              : !workingShelfEnabled && activeReorderEnvironmentIds.has(thread.environmentId))
           }
           canMoveUp={item.canMoveUp}
           canMoveDown={item.canMoveDown}
@@ -809,6 +899,13 @@ export function HomeScreen(props: HomeScreenProps) {
           onSwipeableWillOpen={handleSwipeableWillOpen}
           activationKey={item.key}
         />
+      );
+      return item.inProjectGroup === true ? (
+        <ThreadListV2ProjectCardCell last={item.lastInProjectGroup} pane={pane}>
+          {row}
+        </ThreadListV2ProjectCardCell>
+      ) : (
+        row
       );
     },
     [
@@ -850,9 +947,12 @@ export function HomeScreen(props: HomeScreenProps) {
       toggleSettledShelf,
       toggleSnoozedShelf,
       toggleWorkingShelf,
+      toggleProjectGroup,
+      toggleProjectGroupReveal,
       v2ProjectTitleByProjectKey,
       props.searchQuery,
       workingShelfEnabled,
+      groupByProject,
     ],
   );
   const v2KeyExtractor = useCallback((item: ThreadListV2ListItem) => item.key, []);
@@ -870,8 +970,9 @@ export function HomeScreen(props: HomeScreenProps) {
       searchQuery: props.searchQuery,
       selectedThreadKey,
       threadSearchMatchByKey,
-      // Rows read it for their reorder menu items.
+      // Rows read these for their reorder menu items.
       workingShelfEnabled,
+      groupByProject,
     }),
     [
       projectByKey,
@@ -882,6 +983,7 @@ export function HomeScreen(props: HomeScreenProps) {
       threadSearchMatchByKey,
       v2ProjectTitleByProjectKey,
       workingShelfEnabled,
+      groupByProject,
     ],
   );
 
@@ -999,14 +1101,20 @@ export function HomeScreen(props: HomeScreenProps) {
     );
   }
 
+  // Grouped, project cards sit on a darker canvas.
+  const canvasStyle = groupByProject ? { backgroundColor: cardCanvasColor } : undefined;
   return (
-    <View className={containerClassName}>
+    <View
+      className={containerClassName}
+      style={Platform.OS === "android" ? undefined : canvasStyle}
+    >
       <View
         className={
           Platform.OS === "android"
             ? "flex-1 overflow-hidden rounded-t-[28px] bg-screen"
             : cn("flex-1", contentBackground)
         }
+        style={canvasStyle}
       >
         {/* Shared with the iPad sidebar: cells are reused across data
             rebuilds and `itemsAreEqual` keeps a minute tick (or an unrelated
@@ -1038,7 +1146,7 @@ export function HomeScreen(props: HomeScreenProps) {
               ) : null
             }
             ListEmptyComponent={v2ListEmpty}
-            style={{ flex: 1 }}
+            style={[{ flex: 1 }, canvasStyle]}
             automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
             contentInsetAdjustmentBehavior="never"
             contentInset={Platform.OS === "ios" ? { top: insets.top } : undefined}

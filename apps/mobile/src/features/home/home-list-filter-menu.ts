@@ -36,8 +36,20 @@ export function buildHomeListFilterMenu(props: {
   readonly selectedProjectKey: string | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly groupByProject?: boolean;
+  readonly onGroupByProjectChange?: (enabled: boolean) => void;
 }): HomeListFilterMenu {
   const items: Array<HomeListFilterMenuAction | HomeListFilterMenuSubmenu> = [];
+  const onGroupByProjectChange = props.onGroupByProjectChange;
+  if (onGroupByProjectChange) {
+    items.push({
+      type: "action",
+      title: "Group by project",
+      subtitle: "Newest activity first",
+      state: props.groupByProject === true ? "on" : "off",
+      onPress: () => onGroupByProjectChange(props.groupByProject !== true),
+    });
+  }
 
   items.push({
     type: "submenu",

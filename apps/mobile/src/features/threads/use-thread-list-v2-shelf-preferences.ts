@@ -1,6 +1,6 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { useCallback, useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
 
@@ -21,6 +21,14 @@ export function useThreadListV2ShelfPreferences() {
   const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled === true;
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
+  const groupByProject = loaded && preferencesResult.value.threadListGroupByProject === true;
+  const storedCollapsedProjectGroups = loaded
+    ? preferencesResult.value.collapsedProjectGroups
+    : undefined;
+  const collapsedProjectGroups = useMemo(
+    () => new Set(storedCollapsedProjectGroups ?? []),
+    [storedCollapsedProjectGroups],
+  );
   const snoozedShelfExpandedRef = useRef(snoozedShelfExpanded);
   const settledShelfExpandedRef = useRef(settledShelfExpanded);
   const workingShelfExpandedRef = useRef(workingShelfExpanded);
@@ -47,8 +55,35 @@ export function useThreadListV2ShelfPreferences() {
     savePreferences({ threadListWorkingShelfExpanded: expanded });
   }, [loaded, savePreferences]);
 
+  const setGroupByProject = useCallback(
+    (enabled: boolean) => savePreferences({ threadListGroupByProject: enabled }),
+    [savePreferences],
+  );
+  // A transform reads the latest stored list, so quick taps on two headers
+  // cannot drop each other's change.
+  const toggleProjectGroup = useCallback(
+    (key: string) => {
+      if (!loaded) return;
+      savePreferences({
+        transform: (current) => {
+          const collapsed = current.collapsedProjectGroups ?? [];
+          return {
+            collapsedProjectGroups: collapsed.includes(key)
+              ? collapsed.filter((candidate) => candidate !== key)
+              : [...collapsed, key],
+          };
+        },
+      });
+    },
+    [loaded, savePreferences],
+  );
+
   return {
     loaded,
+    groupByProject,
+    collapsedProjectGroups,
+    setGroupByProject,
+    toggleProjectGroup,
     settledShelfExpanded,
     snoozedShelfExpanded,
     workingShelfEnabled,

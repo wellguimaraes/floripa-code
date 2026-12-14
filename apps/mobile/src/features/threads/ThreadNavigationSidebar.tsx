@@ -27,7 +27,7 @@ import { SymbolView } from "../../components/AppSymbol";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
-import { useProjects, useNavigationThreadShells } from "../../state/entities";
+import { useNavigationThreadShells, useProjects, useServerConfigs } from "../../state/entities";
 import { useThreadSearch } from "../../state/queries";
 import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-preferences";
 import { usePendingThreadOrder } from "../../state/thread-order";
@@ -57,6 +57,10 @@ import { createSidebarHeaderItems } from "./sidebar-native-header-items";
 import { SidebarNavigationShell } from "./sidebar-navigation-shell";
 import {
   ThreadListV2PendingRow,
+  ThreadListV2ProjectCardCell,
+  ThreadListV2ProjectGroupHeader,
+  ThreadListV2ProjectGroupMoreRow,
+  useThreadListV2ProjectCardCanvasColor,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
@@ -68,6 +72,7 @@ import {
   buildThreadListV2Items,
   getThreadListV2OrderedSection,
   buildThreadListV2ListItems,
+  groupThreadListV2ListItemsByProject,
   isThreadListV2ListItem,
   threadListV2ListItemsAreEqual,
   threadListInboxReturns,
@@ -206,20 +211,46 @@ function ThreadNavigationSidebarPane(
     [threadSearch.matches],
   );
   const [selectedProjectKey, setSelectedProjectKey] = useState<string | null>(null);
+  const serverConfigs = useServerConfigs();
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes({
         projects,
         environmentId: options.selectedEnvironmentId,
         projectGroupingMode: options.projectGroupingMode,
+        serverConfigs,
       }),
-    [options.projectGroupingMode, options.selectedEnvironmentId, projects],
+    [options.projectGroupingMode, options.selectedEnvironmentId, projects, serverConfigs],
   );
   const projectFilterOptions = useMemo(
     () =>
       projectScopes.map((scope) => ({
         key: scope.key,
         label: scope.title,
+      })),
+    [projectScopes],
+  );
+  // Project groups showing every thread, kept while this list is mounted.
+  const [revealedProjectGroups, setRevealedProjectGroups] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const toggleProjectGroupReveal = useCallback((groupKey: string) => {
+    setRevealedProjectGroups((current) => {
+      const next = new Set(current);
+      if (!next.delete(groupKey)) next.add(groupKey);
+      return next;
+    });
+  }, []);
+  const projectGroups = useMemo(
+    () =>
+      projectScopes.map((scope) => ({
+        key: scope.key,
+        title: scope.title,
+        project: scope.representative,
+        mainland: scope.mainland,
+        projectKeys: scope.projectRefs.map((projectRef) =>
+          scopedProjectKey(projectRef.environmentId, projectRef.projectId),
+        ),
       })),
     [projectScopes],
   );
@@ -298,7 +329,13 @@ function ThreadNavigationSidebarPane(
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    groupByProject,
+    collapsedProjectGroups,
+    setGroupByProject,
+    toggleProjectGroup,
   } = useThreadListV2ShelfPreferences();
+  // Grouped, project cards sit on a darker canvas.
+  const cardCanvasColor = useThreadListV2ProjectCardCanvasColor("sidebar");
   // The queued-start and snooze helpers need a clock while the pane stays open.
   const [nowMinute, setNowMinute] = useState(() => new Date().toISOString().slice(0, 16));
   // Snooze wake times are second-precise; a counter bumped exactly at the
@@ -348,13 +385,15 @@ function ThreadNavigationSidebarPane(
           queuedThreadKeys,
         }),
       });
-    // The Working beta orders the inbox by time, so only pins can move.
+    // The Working beta and project grouping order the inbox by time, so only
+    // pins can move.
     return new Map([
       ...sectionAvailability("pinned"),
-      ...(workingShelfEnabled ? [] : sectionAvailability("active")),
+      ...(workingShelfEnabled || groupByProject ? [] : sectionAvailability("active")),
     ]);
   }, [
     workingShelfEnabled,
+    groupByProject,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     threads,
@@ -377,16 +416,18 @@ function ThreadNavigationSidebarPane(
       settlementEnvironmentIds,
       snoozeEnvironmentIds,
       queuedThreadKeys,
-      settledLimit: settledVisibleCount,
+      // Grouping folds every shelf into its project, so it needs every row.
+      settledLimit: groupByProject ? undefined : settledVisibleCount,
       now: new Date().toISOString(),
       workingShelfEnabled,
-      workingShelfExpanded,
+      workingShelfExpanded: groupByProject || workingShelfExpanded,
       inboxReturnAt: threadListInboxReturns.returnedAt,
-      snoozedShelfExpanded,
-      settledShelfExpanded,
+      snoozedShelfExpanded: groupByProject || snoozedShelfExpanded,
+      settledShelfExpanded: groupByProject || settledShelfExpanded,
       selectedThreadKey: props.selectedThreadKey ?? null,
     });
   }, [
+    groupByProject,
     workingShelfEnabled,
     workingShelfExpanded,
     pendingOrder,
@@ -437,7 +478,7 @@ function ThreadNavigationSidebarPane(
         (v2SearchQuery.length === 0 ||
           pendingTask.title.toLocaleLowerCase().includes(v2SearchQuery)),
     );
-    const items: SidebarListItem[] = buildThreadListV2ListItems({
+    const builtItems = buildThreadListV2ListItems({
       items: threadListV2Layout.items,
       pendingTasks: v2PendingTasks,
       workingCount: threadListV2Layout.workingCount,
@@ -455,6 +496,16 @@ function ThreadNavigationSidebarPane(
       moveAvailability: threadMoveAvailability,
       shelfPreferencesLoading: !shelfPreferencesLoaded,
     });
+    const items: SidebarListItem[] = groupByProject
+      ? groupThreadListV2ListItemsByProject({
+          items: builtItems,
+          groups: projectGroups,
+          collapsedGroupKeys: collapsedProjectGroups,
+          selectedThreadKey: props.selectedThreadKey ?? null,
+          disabled: !shelfPreferencesLoaded,
+          revealedGroupKeys: revealedProjectGroups,
+        })
+      : builtItems;
     if (settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0) {
       items.push({
         type: "v2-show-more",
@@ -464,6 +515,11 @@ function ThreadNavigationSidebarPane(
     }
     return items;
   }, [
+    revealedProjectGroups,
+    collapsedProjectGroups,
+    groupByProject,
+    projectGroups,
+    props.selectedThreadKey,
     nowMinute,
     options.selectedEnvironmentId,
     pendingTasks,
@@ -480,6 +536,12 @@ function ThreadNavigationSidebarPane(
   ]);
   const listMenuActions = useMemo<MenuAction[]>(
     () => [
+      {
+        id: "group-by-project",
+        title: "Group by project",
+        subtitle: "Newest activity first",
+        state: groupByProject ? "on" : "off",
+      },
       {
         id: "environment",
         title: "Environment",
@@ -522,11 +584,15 @@ function ThreadNavigationSidebarPane(
             },
           ] satisfies MenuAction[])),
     ],
-    [environments, options, projectFilterOptions, selectedProjectKey],
+    [environments, groupByProject, options, projectFilterOptions, selectedProjectKey],
   );
   const handleListMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
       const event = nativeEvent.event;
+      if (event === "group-by-project") {
+        setGroupByProject(!groupByProject);
+        return;
+      }
       if (event === "environment:all") {
         setSelectedEnvironmentId(null);
         return;
@@ -550,7 +616,13 @@ function ThreadNavigationSidebarPane(
         return;
       }
     },
-    [environments, projectFilterOptions, setSelectedEnvironmentId],
+    [
+      environments,
+      groupByProject,
+      projectFilterOptions,
+      setGroupByProject,
+      setSelectedEnvironmentId,
+    ],
   );
 
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState<number | null>(null);
@@ -607,10 +679,12 @@ function ThreadNavigationSidebarPane(
       savedConnectionsById,
       listEnvironments,
       threadSearchMatchByKey,
-      // Rows read it for their reorder menu items.
+      // Rows read these for their reorder menu items.
       workingShelfEnabled,
+      groupByProject,
     }),
     [
+      groupByProject,
       props.selectedThreadKey,
       projectByKey,
       projectTitleByProjectKey,
@@ -688,7 +762,7 @@ function ThreadNavigationSidebarPane(
           // because Home's boundary suppression consumes it; the sidebar's
           // only cost is the occasional divider-only equality invalidation,
           // which re-renders identically.
-          return (
+          const row = (
             <ThreadListV2Row
               onNewThreadOnBranch={props.onNewThreadOnBranch}
               thread={thread}
@@ -701,6 +775,7 @@ function ThreadNavigationSidebarPane(
               timeLabel={item.timeLabel}
               project={projectByKey.get(scopeKey) ?? null}
               projectTitle={projectTitleByProjectKey.get(scopeKey)}
+              inProjectCard={item.inProjectGroup === true}
               providerInstance={resolveProviderInstance(thread)}
               providers={providersByEnvironmentId.get(thread.environmentId)}
               environmentLabel={
@@ -733,9 +808,10 @@ function ThreadNavigationSidebarPane(
               pinningSupported={pinningEnvironmentIds.has(thread.environmentId)}
               autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
               reorderSupported={
-                item.item.pinned
+                item.inProjectGroup !== true &&
+                (item.item.pinned
                   ? pinReorderEnvironmentIds.has(thread.environmentId)
-                  : !workingShelfEnabled && activeReorderEnvironmentIds.has(thread.environmentId)
+                  : !workingShelfEnabled && activeReorderEnvironmentIds.has(thread.environmentId))
               }
               canMoveUp={item.canMoveUp}
               canMoveDown={item.canMoveDown}
@@ -751,7 +827,44 @@ function ThreadNavigationSidebarPane(
               simultaneousSwipeGesture={sidebarScrollGesture}
             />
           );
+          return item.inProjectGroup === true ? (
+            <ThreadListV2ProjectCardCell last={item.lastInProjectGroup} pane="sidebar">
+              {row}
+            </ThreadListV2ProjectCardCell>
+          ) : (
+            row
+          );
         }
+        case "v2-project-group":
+          return (
+            <ThreadListV2ProjectCardCell first last={item.lastInProjectGroup} pane="sidebar">
+              <ThreadListV2ProjectGroupHeader
+                groupKey={item.groupKey}
+                title={item.title}
+                project={item.project}
+                mainland={item.mainland}
+                count={item.count}
+                busyCount={item.busyCount}
+                timeLabel={item.timeLabel}
+                expanded={item.expanded}
+                disabled={item.disabled}
+                onToggle={toggleProjectGroup}
+                pane="sidebar"
+              />
+            </ThreadListV2ProjectCardCell>
+          );
+        case "v2-project-group-more":
+          return (
+            <ThreadListV2ProjectCardCell last pane="sidebar">
+              <ThreadListV2ProjectGroupMoreRow
+                groupKey={item.groupKey}
+                hiddenCount={item.hiddenCount}
+                revealed={item.revealed}
+                onToggle={toggleProjectGroupReveal}
+                pane="sidebar"
+              />
+            </ThreadListV2ProjectCardCell>
+          );
         case "v2-working-shelf":
           return (
             <ThreadListV2WorkingShelfHeader
@@ -831,14 +944,17 @@ function ThreadNavigationSidebarPane(
       toggleSettledShelf,
       toggleSnoozedShelf,
       toggleWorkingShelf,
+      toggleProjectGroup,
+      toggleProjectGroupReveal,
+      groupByProject,
       unpinThread,
       unsettleThread,
       unsnoozeThread,
       workingShelfEnabled,
     ],
   );
-  // The list ignores sort/group options, so only the environment and project
-  // filters can light the "customized" state.
+  // Grouping is a view mode, not a filter, so only the environment and project
+  // filters light the "customized" state.
   const filterCustomized = options.selectedEnvironmentId !== null || selectedProjectKey !== null;
   const filterIcon = filterCustomized
     ? "line.3.horizontal.decrease.circle.fill"
@@ -852,8 +968,18 @@ function ThreadNavigationSidebarPane(
         selectedProjectKey,
         onEnvironmentChange: setSelectedEnvironmentId,
         onProjectChange: setSelectedProjectKey,
+        groupByProject,
+        onGroupByProjectChange: setGroupByProject,
       }),
-    [environments, options, projectFilterOptions, selectedProjectKey, setSelectedEnvironmentId],
+    [
+      environments,
+      groupByProject,
+      options,
+      projectFilterOptions,
+      selectedProjectKey,
+      setGroupByProject,
+      setSelectedEnvironmentId,
+    ],
   );
   const nativeHeaderItems = useMemo(
     () =>
@@ -923,7 +1049,10 @@ function ThreadNavigationSidebarPane(
             unstable_headerRightItems: () => nativeHeaderItems,
           }}
         />
-        <View className="flex-1">
+        <View
+          className="flex-1"
+          style={groupByProject ? { backgroundColor: cardCanvasColor } : undefined}
+        >
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
               <LegendList
@@ -969,7 +1098,10 @@ function ThreadNavigationSidebarPane(
       className={
         Platform.OS === "android" ? "flex-1 bg-header" : "flex-1 border-r border-border bg-drawer"
       }
-      style={{ width: props.width }}
+      style={[
+        { width: props.width },
+        groupByProject && Platform.OS !== "android" ? { backgroundColor: cardCanvasColor } : null,
+      ]}
     >
       <View
         className="flex-1"
@@ -979,7 +1111,7 @@ function ThreadNavigationSidebarPane(
                 marginTop: stickyHeaderHeight,
                 marginHorizontal: 4,
                 paddingBottom: insets.bottom,
-                backgroundColor: drawerColor,
+                backgroundColor: groupByProject ? cardCanvasColor : drawerColor,
                 borderTopLeftRadius: 28,
                 borderTopRightRadius: 28,
                 overflow: "hidden",

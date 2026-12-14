@@ -3,6 +3,7 @@ import { useCallback, useMemo } from "react";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { MaterialThreadListToolbar } from "./MaterialThreadListToolbar";
 import type { HomeHeaderProps } from "./HomeHeader.types";
+import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
 
 export type { HomeHeaderEnvironment } from "./HomeHeader.types";
 
@@ -11,13 +12,18 @@ function checkedMenuState(checked: boolean) {
 }
 
 export function HomeHeader(props: HomeHeaderProps) {
-  // The list uses a fixed creation order and ignores sort/group options, so
-  // the filter menu only carries the filters and the "customized" icon state
-  // keys off those alone.
+  // Grouping is a view mode, not a filter, so only the environment and project
+  // filters light the "customized" icon state.
   const hasCustomListOptions =
     props.selectedEnvironmentId !== null || props.selectedProjectKey !== null;
+  const { groupByProject, setGroupByProject } = useThreadListV2ShelfPreferences();
   const menuActions = useMemo<MenuAction[]>(
     () => [
+      {
+        id: "group-by-project",
+        title: "Group by project",
+        state: checkedMenuState(groupByProject),
+      },
       {
         id: "environment",
         title: "Environment",
@@ -55,11 +61,22 @@ export function HomeHeader(props: HomeHeaderProps) {
             },
           ] satisfies MenuAction[])),
     ],
-    [props.environments, props.projects, props.selectedEnvironmentId, props.selectedProjectKey],
+    [
+      groupByProject,
+      props.environments,
+      props.projects,
+      props.selectedEnvironmentId,
+      props.selectedProjectKey,
+    ],
   );
   const handleMenuAction = useCallback(
     (event: { nativeEvent: { event: string } }) => {
       const id = event.nativeEvent.event;
+      if (id === "group-by-project") {
+        setGroupByProject(!groupByProject);
+        return;
+      }
+
       if (id === "environment:all") {
         props.onEnvironmentChange(null);
         return;
@@ -89,7 +106,7 @@ export function HomeHeader(props: HomeHeaderProps) {
         return;
       }
     },
-    [props],
+    [groupByProject, props, setGroupByProject],
   );
 
   return (

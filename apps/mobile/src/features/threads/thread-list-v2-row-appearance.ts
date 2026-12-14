@@ -20,11 +20,15 @@ export function getThreadListV2RowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
   selected: boolean,
+  /** Sits inside a project card, which lifts rows to the card surface. */
+  onCard = false,
 ) {
   const selectedBackgroundColor = theme["--color-thread-selected"];
+  const surfaceColor =
+    theme[onCard ? "--color-card" : sidebarPane ? "--color-drawer" : "--color-screen"];
   const style: ViewStyle | undefined = sidebarPane
     ? {
-        backgroundColor: selected ? selectedBackgroundColor : theme["--color-drawer"],
+        backgroundColor: selected ? selectedBackgroundColor : surfaceColor,
         borderRadius: 12,
       }
     : undefined;
@@ -33,7 +37,7 @@ export function getThreadListV2RowAppearance(
     : undefined;
 
   return {
-    className: sidebarPane ? undefined : "bg-screen",
+    className: sidebarPane ? undefined : onCard ? "bg-card" : "bg-screen",
     interactionClassName: sidebarPane ? "bg-thread-hover" : "bg-row-hover",
     interactionOpacity: selected ? 0 : 1,
     foregroundClassName: sidebarPane ? "text-drawer-foreground" : "text-foreground",
@@ -52,12 +56,8 @@ export function getThreadListV2RowAppearance(
     style,
     cardStyle: sidebarPane ? { ...style, paddingHorizontal: 12, paddingVertical: 10 } : undefined,
     swipeContainerStyle,
-    swipeBackgroundColor: theme[sidebarPane ? "--color-drawer" : "--color-screen"],
+    swipeBackgroundColor: surfaceColor,
     // Provider badges blend into the surface beneath them.
-    providerIconSurfaceColor: sidebarPane
-      ? selected
-        ? selectedBackgroundColor
-        : theme["--color-drawer"]
-      : theme["--color-screen"],
+    providerIconSurfaceColor: sidebarPane && selected ? selectedBackgroundColor : surfaceColor,
   };
 }

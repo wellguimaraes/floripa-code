@@ -1,4 +1,5 @@
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -24,6 +25,8 @@ export type HomeProjectSortOrder = Exclude<SidebarProjectSortOrder, "manual">;
 export interface HomeProjectScope {
   readonly key: string;
   readonly title: string;
+  /** The Scratch project's group, shown as "Mainland" with the app icon. */
+  readonly mainland: boolean;
   readonly representative: EnvironmentProject;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectRefs: ReadonlyArray<ScopedProjectRef>;
@@ -44,6 +47,11 @@ export function buildHomeProjectScopes(input: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly environmentId: EnvironmentId | null;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
+  /** Names the Scratch project's group "Mainland", as the map view does. */
+  readonly serverConfigs?: ReadonlyMap<
+    EnvironmentId,
+    { readonly scratchWorkspaceRoot?: string | null | undefined }
+  >;
 }): ReadonlyArray<HomeProjectScope> {
   const projects = input.projects.filter(
     (project) => input.environmentId === null || project.environmentId === input.environmentId,
@@ -55,9 +63,19 @@ export function buildHomeProjectScopes(input: {
       sidebarProjectGroupingOverrides: {},
     },
   }).map((group) => {
+    const mainland =
+      input.serverConfigs !== undefined &&
+      group.members.some(({ project }) =>
+        isScratchProject(
+          project,
+          input.serverConfigs?.get(project.environmentId)?.scratchWorkspaceRoot,
+        ),
+      );
     return {
       key: group.key,
-      title: group.label,
+      // Read at a glance like the map's signs: "owner/repo" groups show just the repo.
+      title: mainland ? "Mainland" : group.label.slice(group.label.lastIndexOf("/") + 1),
+      mainland,
       representative: group.representative,
       projects: group.members.map((member) => member.project),
       projectRefs: group.memberProjectRefs,
