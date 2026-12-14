@@ -3,8 +3,8 @@
  * its data dir, rather than ones the user picks:
  *
  * - `~/FloripaCode` (`<baseDir>/scratch` when the data dir is not the default
- *   `~/.t3`): the Scratch project ("No project"), with a folder of its own
- *   for each thread;
+ *   `~/.floripacode`, or `~/.t3` before its data moved): the Scratch project
+ *   ("No project"), with a folder of its own for each thread;
  * - `<baseDir>/projects/<slug>`: projects started from just a name, each a new
  *   Git repository with a README, an icon, and a first commit.
  *
@@ -12,6 +12,7 @@
  */
 import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { FLORIPA_HOME_DIRNAME, LEGACY_HOME_DIRNAME } from "@t3tools/shared/floripaHome";
 import { newProjectFolderName } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -269,10 +270,10 @@ const make = Effect.gen(function* () {
   // custom data dir keeps its own inside, so it never shares the real one.
   const home = yield* HostProcess.HomeDirectory;
   const legacyScratchRoot = path.resolve(config.baseDir, "scratch");
-  const candidateRoot =
-    path.resolve(config.baseDir) === path.resolve(home, ".t3")
-      ? path.resolve(home, "FloripaCode")
-      : legacyScratchRoot;
+  const isDefaultHome = [FLORIPA_HOME_DIRNAME, LEGACY_HOME_DIRNAME].some(
+    (dirname) => path.resolve(config.baseDir) === path.resolve(home, dirname),
+  );
+  const candidateRoot = isDefaultHome ? path.resolve(home, "FloripaCode") : legacyScratchRoot;
 
   // Scratch used to live at `<baseDir>/scratch`. Clients know Scratch by its
   // root, so the existing project moves to the new one; its old thread

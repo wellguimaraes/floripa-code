@@ -114,7 +114,8 @@ const furnish = (slot: WorldSlot, index: number): WorldSlot =>
 
 // The pier curves along the shore past the left end of the beach, from just up
 // the sand out over the shallows. Its seats carry the beach's row on round the
-// shore, as far apart, and their occupants sit on the planks and fish off it.
+// shore, as far apart: once every towel is taken, the line goes on along the
+// planks, and whoever sits there fishes off it.
 const PIER_SEATS = 4;
 /** How far up the sand the pier starts, from the shore. */
 const PIER_LANDING = 1;
@@ -242,22 +243,13 @@ function island(size: (typeof ISLAND_SIZES)[number], sizeIndex: number): WorldDe
         })
           .map(furnish)
           .toReversed(),
-        // A row behind the towels, where the shore faces the camera: there, behind
-        // also means higher on screen, so the front row hides no one.
-        spillover: arc({ radius: 6.5 * scale, degrees: spread(60, 0, 8) }),
-      },
-      // Agents idle for over a day go fishing: on the pier first, lined up out from
-      // the beach's end with no gaps, then the far shore, sitting on the sand
-      // between the trees and palms.
-      pier: {
-        kind: "fixed",
-        entry: "beach-path",
-        lineUp: true,
-        slots: pierSeats,
-        spillover: arc({
-          radius: 8.9 * scale,
-          degrees: [124, 134, 162, 174, 202, 215, 242, 254],
-        }).map((slot) => ({ ...slot, fishing: true })),
+        spillover: [
+          // The line carries on out along the pier, from the beach's end.
+          ...pierSeats,
+          // Then a row behind the towels, where the shore faces the camera: there,
+          // behind also means higher on screen, so the front row hides no one.
+          ...arc({ radius: 6.5 * scale, degrees: spread(60, 0, 8) }),
+        ],
       },
       // The wide sand behind the beach, between the palms and the lawn.
       dunes: {
@@ -301,11 +293,16 @@ function island(size: (typeof ISLAND_SIZES)[number], sizeIndex: number): WorldDe
       { when: { kid: true, status: "working" }, go: "helpers", do: "mine" },
       // Waiting on its own subagent: standing by at the pile. A kid with nothing left to do
       // rests on the beach like anyone else, even while its parent keeps working.
-      { when: { kid: true, status: "waiting", hasWorkingKids: true }, go: "helpers", do: "idle" },
+      {
+        when: { kid: true, status: ["ready", "waiting"], hasWorkingKids: true },
+        go: "helpers",
+        do: "idle",
+      },
       { when: { status: "approval" }, go: "mine", do: "idle", balloon: "approval" },
       { when: { status: "input" }, go: "mine", do: "idle", balloon: "question" },
-      // The run ended but a subagent it started is still at it: dig alongside it.
-      { when: { status: "waiting", hasWorkingKids: true }, go: "mine", do: "mine" },
+      // The run ended but a subagent it started is still at it: dig alongside it. Its session
+      // may have closed too (ready), as a subagent can run on in a session of its own.
+      { when: { status: ["ready", "waiting"], hasWorkingKids: true }, go: "mine", do: "mine" },
       // A long command still running in the background, such as a dev server, even after the
       // agent is done: sitting up at the pile, waiting it out.
       { when: { status: ["ready", "waiting"], backgroundTask: true }, go: "mine", do: "wait" },
@@ -318,19 +315,14 @@ function island(size: (typeof ISLAND_SIZES)[number], sizeIndex: number): WorldDe
       { when: { status: "failed" }, go: "beach", do: "stranded", effect: "error" },
       // Waiting is a finished turn whose session stays open: done, as far as the world goes.
       // Resting winds down as the last reply ages, in the steps its tag's colour takes:
-      // celebrating, then sitting, then lying down, and after a day, off fishing.
+      // celebrating, then sitting, then lying down. On the pier it fishes throughout.
       {
         when: { status: ["ready", "waiting"], repliedWithin: 5 * 60 },
         go: "beach",
         do: "celebrate",
       },
       { when: { status: ["ready", "waiting"], repliedWithin: 60 * 60 }, go: "beach", do: "sit" },
-      {
-        when: { status: ["ready", "waiting"], repliedWithin: 24 * 60 * 60 },
-        go: "beach",
-        do: "sleep",
-      },
-      { when: { status: ["ready", "waiting"] }, go: "pier", do: "fish" },
+      { when: { status: ["ready", "waiting"] }, go: "beach", do: "sleep" },
     ],
     fallback: { go: "beach", do: "sleep" },
     activities: {
@@ -342,8 +334,6 @@ function island(size: (typeof ISLAND_SIZES)[number], sizeIndex: number): WorldDe
       celebrate: { pose: "wave" },
       sit: { pose: "slump" },
       sleep: { pose: "lie" },
-      // Sits on the sand off the pier; the spot hands over the rod.
-      fish: { pose: "slump" },
       stranded: { pose: "slump" },
       dead: { pose: "dead" },
     },

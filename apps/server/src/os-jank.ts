@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { adoptLegacyFloripaHome, resolveDefaultFloripaHome } from "@t3tools/shared/floripaHome";
 import {
   listLoginShellCandidates,
   mergePathEntries,
@@ -102,10 +103,18 @@ export const expandHomePath = Effect.fn(function* (input: string) {
   return input;
 });
 
-export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
-  const { join, resolve } = yield* Path.Path;
+/**
+ * An unset home resolves to Floripa Code's default. `adoptLegacyHome` lets a
+ * production server start move its data out of `~/.t3`; see `floripaHome`.
+ */
+export const resolveBaseDir = Effect.fn(function* (
+  raw: string | undefined,
+  options: { readonly adoptLegacyHome?: boolean } = {},
+) {
+  const { resolve } = yield* Path.Path;
   if (!raw || raw.trim().length === 0) {
-    return join(yield* HostProcess.HomeDirectory, ".t3");
+    const home = yield* HostProcess.HomeDirectory;
+    return options.adoptLegacyHome ? adoptLegacyFloripaHome(home) : resolveDefaultFloripaHome(home);
   }
   return resolve(yield* expandHomePath(raw.trim()));
 });

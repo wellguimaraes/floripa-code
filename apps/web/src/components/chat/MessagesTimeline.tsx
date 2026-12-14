@@ -399,6 +399,9 @@ interface TimelineRowSharedState {
   onCancelWorktreeSetup: (() => void) | null;
   retryableWorkspacePreparationRunIds: ReadonlySet<RunId>;
   onRetryWorkspacePreparation: ((runId: RunId) => void) | null;
+  /** The interrupted run that Resume continues; its "Run interrupted" divider carries the action. */
+  resumableRunId: RunId | null;
+  onResume: (() => void) | null;
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
@@ -540,6 +543,8 @@ interface MessagesTimelineProps {
   /** Runs whose failed workspace preparation can be retried, keyed by run id. */
   retryableWorkspacePreparationRunIds?: ReadonlySet<RunId>;
   onRetryWorkspacePreparation?: (runId: RunId) => void;
+  resumableRunId?: RunId | null;
+  onResume?: () => void;
   onWorktreeSetupWorkLocally?: () => void;
   onOpenWorktreeSetupTerminal?: (terminalId: string) => void;
   isPreparingWorktree?: boolean;
@@ -657,6 +662,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onCancelWorktreeSetup,
   retryableWorkspacePreparationRunIds = EMPTY_RUN_IDS,
   onRetryWorkspacePreparation,
+  resumableRunId = null,
+  onResume,
   onWorktreeSetupWorkLocally,
   onOpenWorktreeSetupTerminal,
   isPreparingWorktree = false,
@@ -1397,6 +1404,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onCancelWorktreeSetup: onCancelWorktreeSetup ?? null,
     retryableWorkspacePreparationRunIds,
     onRetryWorkspacePreparation: onRetryWorkspacePreparation ?? null,
+    resumableRunId,
+    onResume: onResume ?? null,
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     workGroupViewState,
@@ -1799,6 +1808,8 @@ function useTimelineRowSharedState(
     onCancelWorktreeSetup,
     retryableWorkspacePreparationRunIds,
     onRetryWorkspacePreparation,
+    resumableRunId,
+    onResume,
     onWorktreeSetupWorkLocally,
     onOpenWorktreeSetupTerminal,
     workGroupViewState,
@@ -1843,6 +1854,8 @@ function useTimelineRowSharedState(
       onCancelWorktreeSetup,
       retryableWorkspacePreparationRunIds,
       onRetryWorkspacePreparation,
+      resumableRunId,
+      onResume,
       onWorktreeSetupWorkLocally,
       onOpenWorktreeSetupTerminal,
       workGroupViewState,
@@ -1884,6 +1897,8 @@ function useTimelineRowSharedState(
       onCancelWorktreeSetup,
       retryableWorkspacePreparationRunIds,
       onRetryWorkspacePreparation,
+      resumableRunId,
+      onResume,
       onWorktreeSetupWorkLocally,
       onOpenWorktreeSetupTerminal,
       workGroupViewState,
@@ -2095,6 +2110,8 @@ export function InlineTimelineRows({
     onCancelWorktreeSetup: null,
     retryableWorkspacePreparationRunIds: EMPTY_RUN_IDS,
     onRetryWorkspacePreparation: null,
+    resumableRunId: null,
+    onResume: null,
     onWorktreeSetupWorkLocally: null,
     onOpenWorktreeSetupTerminal: null,
     workGroupViewState,
@@ -2911,6 +2928,13 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
   const folded = userMessage.attribution === "automation" || userMessage.attribution === "agent";
   const [foldExpanded, setFoldExpanded] = useState(false);
   const revealFold = useFindRevealRef(useCallback(() => setFoldExpanded(true), []));
+  // Opening a citation of this message unfolds it so the quote can be measured and highlighted.
+  const cited = ctx.citationRequest?.citation.messageId === row.message.id;
+  const [revealedForCitation, setRevealedForCitation] = useState(false);
+  if (cited !== revealedForCitation) {
+    setRevealedForCitation(cited);
+    if (cited) setFoldExpanded(true);
+  }
   const senderShell = useThreadShell(
     userMessage.attribution === "agent" && senderThreadId
       ? scopeThreadRef(ctx.activeThreadEnvironmentId, senderThreadId)
@@ -3222,13 +3246,22 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
               </div>
             ) : null}
             <div onCopyCapture={onBodyCopyCapture}>
-              <CollapsibleUserMessageBody
-                text={resolvedContext.text}
-                renderContextReference={renderContextReference}
-                skills={ctx.skills}
-                markdownCwd={ctx.markdownCwd}
-                collapsible={!folded}
-              />
+              <AssistantCitationSource
+                messageId={row.message.id}
+                {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+                itemKey={row.id}
+                request={ctx.citationRequest}
+                listRef={ctx.listRef}
+              >
+                <CollapsibleUserMessageBody
+                  text={resolvedContext.text}
+                  renderContextReference={renderContextReference}
+                  skills={ctx.skills}
+                  markdownCwd={ctx.markdownCwd}
+                  collapsible={!folded}
+                  reveal={cited}
+                />
+              </AssistantCitationSource>
             </div>
           </div>
         ) : null}
@@ -4025,6 +4058,13 @@ function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event"
         providerStatuses={ctx.providerStatuses}
         runs={ctx.runs}
         onOpenThread={ctx.onOpenThread}
+        onResume={
+          item.type === "run_interrupt_result" &&
+          item.runId !== null &&
+          item.runId === ctx.resumableRunId
+            ? ctx.onResume
+            : null
+        }
       />
     );
   }
@@ -5669,11 +5709,19 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   skills: ReadonlyArray<Pick<ServerProviderSkill, "name" | "displayName">>;
   markdownCwd: string | undefined;
   footer?: ReactNode;
+  /** Expands a clipped body, e.g. while a citation of this message is being opened. */
+  reveal?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   // Find opens the body only when it selects a match in the clipped part.
   const revealForFind = useCallback(() => setExpanded(true), []);
   const findRevealRef = useFindRevealRef(revealForFind);
+  const reveal = props.reveal === true;
+  const [revealed, setRevealed] = useState(false);
+  if (reveal !== revealed) {
+    setRevealed(reveal);
+    if (reveal) setExpanded(true);
+  }
   const hasVisibleBody = props.text.trim().length > 0;
   const canCollapse =
     props.collapsible !== false && hasVisibleBody && shouldCollapseUserMessage(props.text);

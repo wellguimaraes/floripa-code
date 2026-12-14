@@ -470,7 +470,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       event.stopPropagation();
       navigateToThread(threadRef);
       void (async () => {
-        const result = await openDiscoveredPort({ threadRef, port, openPreview });
+        const result = await openDiscoveredPort({ threadRef, url: port.url, openPreview });
         if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
           return;
         }

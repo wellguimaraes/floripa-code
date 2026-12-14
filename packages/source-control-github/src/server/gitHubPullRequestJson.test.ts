@@ -1945,9 +1945,24 @@ describe("host-native stack decoding", () => {
   });
 
   it("prefers the page a person opens over the API URL, where the host reports one", () => {
-    expect(expectStack({ html_url: "https://github.com/acme/web/stacks/3" }).url).toBe(
-      "https://github.com/acme/web/stacks/3",
+    expect(expectStack({ html_url: "https://github.com/acme/web/stack/3" }).url).toBe(
+      "https://github.com/acme/web/stack/3",
     );
+  });
+
+  it("builds the stack page from a layer's page when the host reports none", () => {
+    expect(
+      expectStack({
+        pull_requests: [
+          {
+            number: 10,
+            html_url: "https://github.com/acme/web/pull/10",
+            head: { ref: "feat/one" },
+            state: "open",
+          },
+        ],
+      }).url,
+    ).toBe("https://github.com/acme/web/stack/3");
   });
 
   it("falls back to the node id, then the number, for a stack without an id", () => {

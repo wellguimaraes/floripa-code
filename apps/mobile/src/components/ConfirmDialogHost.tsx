@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Platform, Modal, Pressable, TextInput, View } from "react-native";
 
 import { cn } from "../lib/cn";
+import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
 import { MaterialConfirmDialog } from "./MaterialConfirmDialog";
 import type { ConfirmDialogRequest, TextInputDialogRequest } from "./ConfirmDialog.types";
@@ -15,10 +16,8 @@ type DialogRequest =
 let presentRequest: ((request: DialogRequest) => void) | null = null;
 
 /**
- * Imperative confirm dialog, Alert.alert-shaped. Native iOS alerts already
- * match the app (and support per-button destructive red), so this is for
- * Android, where the native dialog can only theme all confirm buttons at
- * once. Requires ConfirmDialogHost to be mounted at the app root.
+ * Presents a confirmation with custom content or a destructive Android button.
+ * Requires ConfirmDialogHost to be mounted at the app root.
  */
 export function showConfirmDialog(request: ConfirmDialogRequest): void {
   presentRequest?.({ kind: "confirm", request });
@@ -94,6 +93,19 @@ export function ConfirmDialogHost() {
         <View className="flex-1 items-center justify-center bg-backdrop px-8">
           <View className="w-full rounded-[24px] bg-card px-6 pb-4 pt-5">
             <AppText className="text-lg font-t3-medium">{presented.request.title}</AppText>
+            {presented.kind === "confirm" && presented.request.worktreeName ? (
+              <View className="mt-2 flex-row items-center gap-2">
+                <SymbolView
+                  name="arrow.triangle.branch"
+                  size={16}
+                  tintColorClassName="accent-foreground"
+                  type="monochrome"
+                />
+                <AppText className="flex-1 text-sm font-t3-medium">
+                  {presented.request.worktreeName}
+                </AppText>
+              </View>
+            ) : null}
             {presented.kind === "confirm" && presented.request.message !== undefined ? (
               <AppText className="mt-2 text-sm text-foreground-secondary">
                 {presented.request.message}

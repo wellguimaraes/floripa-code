@@ -3531,6 +3531,7 @@ const RawStackPullRequestSchema = Schema.Struct({
   title: Schema.optional(Schema.String),
   draft: Schema.optional(Schema.Boolean),
   number: Schema.Int,
+  html_url: Schema.optional(Schema.NullOr(Schema.String)),
   head: Schema.Struct({ ref: Schema.String, sha: Schema.optional(Schema.String) }),
   state: Schema.optional(Schema.NullOr(Schema.String)),
   merged_at: Schema.optional(Schema.NullOr(Schema.String)),
@@ -3573,6 +3574,21 @@ export interface GitHubPullRequestStack {
 }
 
 /**
+ * The page a person opens for a stack. The preview sends no `html_url` today, so it is built from
+ * a layer's page: `https://github.com/acme/web/pull/11` becomes `https://github.com/acme/web/stack/3`,
+ * which holds on Enterprise hosts too. The API URL is the last resort, as a browser cannot open it.
+ */
+function stackPageUrl(stack: typeof RawStackSchema.Type): string {
+  const reported = trimmed(stack.html_url);
+  if (reported !== null) return reported;
+  for (const pullRequest of stack.pull_requests) {
+    const page = trimmed(pullRequest.html_url)?.match(/^(.+)\/pull\/\d+\/?$/);
+    if (page) return `${page[1]}/stack/${stack.number}`;
+  }
+  return stack.url;
+}
+
+/**
  * The first stack of a `?pull_request=` listing, or null for an empty one: a pull request is in
  * at most one stack, so the array is GitHub's way of saying "none" rather than a page.
  */
@@ -3586,8 +3602,7 @@ export function decodePullRequestStacksJson(
   return Result.succeed({
     id: stack.id == null ? (trimmed(stack.node_id) ?? String(stack.number)) : String(stack.id),
     number: stack.number,
-    // The page a person opens where the preview reports one; the API URL is what it always has.
-    url: trimmed(stack.html_url) ?? stack.url,
+    url: stackPageUrl(stack),
     base: typeof stack.base === "string" ? stack.base : stack.base.ref,
     layers: stack.pull_requests.map((pullRequest) => ({
       ...(pullRequest.title === undefined ? {} : { title: pullRequest.title }),

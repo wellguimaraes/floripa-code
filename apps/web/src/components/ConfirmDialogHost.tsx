@@ -1,3 +1,4 @@
+import { GitBranchIcon } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import {
@@ -73,6 +74,13 @@ export function ConfirmDialogHost() {
     setRemember(false);
     completeConfirmDialogClose();
   };
+  const worktreeName =
+    state.status !== "idle" && state.worktreeName ? (
+      <div className="flex items-center justify-center gap-2 font-medium text-sm sm:justify-start">
+        <GitBranchIcon aria-hidden="true" className="size-4 shrink-0" />
+        <span className="min-w-0 wrap-anywhere">{state.worktreeName}</span>
+      </div>
+    ) : null;
   const rememberCheckbox = rememberLabel ? (
     <label className="flex items-center gap-2 text-muted-foreground text-sm">
       <Checkbox checked={remember} onCheckedChange={(checked) => setRemember(checked)} />
@@ -93,6 +101,7 @@ export function ConfirmDialogHost() {
       >
         <PopoverPopup anchor={anchor} side="bottom" align="start" width="sm">
           <PopoverTitle>{copy.title}</PopoverTitle>
+          {worktreeName}
           {copy.description ? (
             <p className="mt-2 whitespace-pre-line text-muted-foreground text-sm">
               {copy.description}
@@ -123,6 +132,7 @@ export function ConfirmDialogHost() {
       <AlertDialogPopup>
         <AlertDialogHeader>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
+          {worktreeName}
           {copy.description ? (
             <AlertDialogDescription className="whitespace-pre-line">
               {copy.description}

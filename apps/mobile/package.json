@@ -19,6 +19,7 @@
     "android:dev": "APP_VARIANT=development EXPO_NO_GIT_STATUS=1 expo prebuild --clean --platform android && REACT_NATIVE_PACKAGER_HOSTNAME=localhost expo run:android",
     "android:preview": "APP_VARIANT=preview EXPO_NO_GIT_STATUS=1 expo prebuild --clean --platform android && expo run:android",
     "android:prod": "APP_VARIANT=production EXPO_NO_GIT_STATUS=1 expo prebuild --clean --platform android && expo run:android",
+    "android:apk": "node scripts/build-android-apk.mts",
     "eas:android:dev": "eas build --profile development -p android",
     "eas:android:preview": "eas build --profile preview -p android",
     "eas:android:preview:dev": "eas build --profile preview:dev -p android",
@@ -48,7 +49,7 @@
   "dependencies": {
     "@clerk/expo": "catalog:",
     "@effect/atom-react": "catalog:",
-    "@expo-google-fonts/dm-sans": "^0.4.2",
+    "@expo-google-fonts/roboto": "^0.4.3",
     "@expo/metro-runtime": "~58.0.10",
     "@expo/ui": "~58.0.11",
     "@legendapp/list": "catalog:",

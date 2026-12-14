@@ -25,6 +25,7 @@ function StackBody({
       <>
         <PullRequestStackHeader
           number={query.data.number}
+          url={query.data.url}
           notice={query.notice}
           stale={!!query.error}
         />

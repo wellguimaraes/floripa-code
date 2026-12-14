@@ -99,3 +99,17 @@ download updates in the background and apply them when you next leave the app.
 It saves drafts and queued messages before restarting. If you keep the app open
 for a long time, it may ask to install immediately; choosing **Later** leaves the
 update queued for the next suitable moment.
+
+## Data folder
+
+Floripa Code keeps its threads, settings, and attachments in `~/.floripacode`.
+Earlier versions used `~/.t3`, the same folder as T3 Code, which kept T3 Code
+from starting on a machine that had both. The first time a newer version starts,
+it moves its data from `~/.t3` to `~/.floripacode`. Anything T3 Code wrote stays
+where it is. Worktrees created before the move stay in `~/.t3/worktrees`, and
+their threads keep working.
+
+The move waits while a Floripa Code server is still running from `~/.t3`. A
+background service installed by an older version keeps it running there. Run
+`t3 service uninstall`, then `t3 service install`, to move it. Uninstalling keeps
+your threads and settings.

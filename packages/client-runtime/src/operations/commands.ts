@@ -138,6 +138,8 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly regenerateTitle?: boolean;
   /** Link (object) or unlink (null) a pull request (#8160). */
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
+  /** Turn a finished subagent into a top-level agent. */
+  readonly detachFromParent?: true;
 }
 
 export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
@@ -603,7 +605,8 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.worktreePath !== undefined ||
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
-      input.limitRecovery !== undefined
+      input.limitRecovery !== undefined ||
+      input.detachFromParent !== undefined
     ) {
       result = yield* dispatch({
         type: "thread.metadata.update",
@@ -617,6 +620,9 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.linkedPullRequest === undefined
           ? {}
           : { linkedPullRequest: input.linkedPullRequest }),
+        ...(input.detachFromParent === undefined
+          ? {}
+          : { detachFromParent: input.detachFromParent }),
       });
     }
     if (input.modelSelection !== undefined) {
@@ -841,7 +847,10 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
         run.status === "waiting",
     )?.id;
     if (runId === undefined) {
-      const latestRun = projection.runs.at(-1);
+      // Queued messages never started and cannot own background work. A held
+      // queue behind a failed run must not hide that run's work (thread.stop
+      // picks the same run).
+      const latestRun = projection.runs.findLast((run) => run.status !== "queued");
       if (
         derivePendingBackgroundWork({
           latestRun,

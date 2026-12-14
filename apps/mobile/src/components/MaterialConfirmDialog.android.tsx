@@ -1,14 +1,20 @@
 import {
   AlertDialog,
+  Column,
   Host,
   OutlinedTextField,
+  RNHostView,
+  Row,
   Text,
   TextButton,
   useNativeState,
 } from "@expo/ui/jetpack-compose";
+import { size } from "@expo/ui/jetpack-compose/modifiers";
+import { View } from "react-native";
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../features/settings/appearance/useScaledTextRole";
+import { SymbolView } from "./AppSymbol";
 import type { MaterialConfirmDialogProps } from "./MaterialConfirmDialog";
 
 export function MaterialConfirmDialog(props: MaterialConfirmDialogProps) {
@@ -68,9 +74,30 @@ export function MaterialConfirmDialog(props: MaterialConfirmDialogProps) {
               </OutlinedTextField.Label>
             </OutlinedTextField>
           </AlertDialog.Text>
-        ) : props.request.message ? (
+        ) : props.request.message || props.request.worktreeName ? (
           <AlertDialog.Text>
-            <Text style={bodyTypography}>{props.request.message}</Text>
+            <Column verticalArrangement={{ spacedBy: 8 }}>
+              {props.request.worktreeName ? (
+                <Row horizontalArrangement={{ spacedBy: 8 }} verticalAlignment="center">
+                  <RNHostView matchContents modifiers={[size(16, 16)]}>
+                    <View className="size-4" importantForAccessibility="no-hide-descendants">
+                      <SymbolView
+                        name="arrow.triangle.branch"
+                        size={16}
+                        tintColorClassName="accent-foreground"
+                        type="monochrome"
+                      />
+                    </View>
+                  </RNHostView>
+                  <Text color={colors["--color-foreground"]} style={bodyTypography}>
+                    {props.request.worktreeName}
+                  </Text>
+                </Row>
+              ) : null}
+              {props.request.message ? (
+                <Text style={bodyTypography}>{props.request.message}</Text>
+              ) : null}
+            </Column>
           </AlertDialog.Text>
         ) : null}
         <AlertDialog.DismissButton>

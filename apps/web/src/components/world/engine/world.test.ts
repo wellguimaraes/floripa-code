@@ -116,7 +116,7 @@ describe("resolveIntent", () => {
     );
   });
 
-  it("winds a rester down as its last reply ages: celebrate, sit, lie, then fish", () => {
+  it("winds a rester down as its last reply ages: celebrate, sit, then lie", () => {
     const [island] = islandWorlds;
     const ages = [60, 30 * 60, 3 * 60 * 60, 2 * 24 * 60 * 60];
     expect(
@@ -127,7 +127,7 @@ describe("resolveIntent", () => {
         );
         return `${go}:${activity}`;
       }),
-    ).toEqual(["beach:celebrate", "beach:sit", "beach:sleep", "pier:fish"]);
+    ).toEqual(["beach:celebrate", "beach:sit", "beach:sleep", "beach:sleep"]);
   });
 
   it("asks for frames only for agents at work, so everyone else holds still", () => {
@@ -173,6 +173,11 @@ describe("resolveIntent", () => {
       go: "mine",
       do: "mine",
     });
+    // Its session closed while the subagent works on: still at the pile, so the subagent
+    // working beside it is not digging on the beach.
+    expect(
+      resolveIntent(character({ status: "ready", hasWorkingKids: true }), island!),
+    ).toMatchObject({ go: "mine", do: "mine" });
   });
 
   it("rests a done kid on the beach, and keeps one waiting on its own kid at the pile", () => {
@@ -180,9 +185,12 @@ describe("resolveIntent", () => {
     const kid = { kid: true, parentKey: "env:parent" };
     expect(resolveIntent(character({ ...kid, status: "ready" }), island!).go).toBe("beach");
     expect(resolveIntent(character({ ...kid, status: "waiting" }), island!).go).toBe("beach");
-    expect(
-      resolveIntent(character({ ...kid, status: "waiting", hasWorkingKids: true }), island!),
-    ).toEqual({ go: "helpers", do: "idle" });
+    for (const status of ["ready", "waiting"] as const) {
+      expect(resolveIntent(character({ ...kid, status, hasWorkingKids: true }), island!)).toEqual({
+        go: "helpers",
+        do: "idle",
+      });
+    }
   });
 });
 
@@ -358,6 +366,26 @@ describe("resolveWorld", () => {
       ["pier", 0, true],
       ["beach", 0, true],
       ["beach", 1, true],
+    ]);
+  });
+
+  it("carries the island's beach line on out along the pier, oldest furthest out", () => {
+    const [island] = islandWorlds;
+    const beach = island!.areas.beach as FixedArea;
+    const towels = beach.slots.length;
+    const resters = Array.from({ length: towels + 2 }, (_, index) =>
+      character({
+        status: "ready",
+        lastReplyAt: `2026-01-01T00:${String(index).padStart(2, "0")}:00.000Z`,
+      }),
+    );
+    const placed = resolveWorld({ facts: resters, definition: island!, previous: new Map() });
+    expect(
+      placed.map((c) => [c.placement.area, c.placement.slotIndex, c.placement.fishing]),
+    ).toEqual([
+      ["beach", towels + 1, true],
+      ["beach", towels, true],
+      ...Array.from({ length: towels }, (_, index) => ["beach", index, undefined]),
     ]);
   });
 
@@ -991,8 +1019,8 @@ describe("validateWorldDefinition", () => {
 
   it("gives every island size its rock piles, beach spots and pier seats", () => {
     const counts = islandWorlds.map((island) => {
-      const { mine, beach, pier } = island.areas as Record<string, FixedArea>;
-      const fishing = pier!.slots.filter((slot) => slot.fishing === true).length;
+      const { mine, beach } = island.areas as Record<string, FixedArea>;
+      const fishing = beach!.spillover!.filter((slot) => slot.fishing === true).length;
       return { piles: mine!.slots.length, restSpots: beach!.slots.length, fishing };
     });
     expect(counts).toEqual(ISLAND_SIZES.map((size) => ({ ...size, fishing: 4 })));

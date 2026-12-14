@@ -1,5 +1,7 @@
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { offerArchivedWorktreeRemoval } from "@t3tools/client-runtime/state/archive-worktree";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -15,9 +17,12 @@ import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
+import { environmentSnapshotAtom } from "../../state/shell";
+import { linkedPullRequestSummaryAtom } from "../../state/pull-requests";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { vcsEnvironment } from "../../state/vcs";
 import {
   beginPendingThreadOrder,
   getPendingThreadOrder,
@@ -125,6 +130,7 @@ function useThreadActionExecutor(
   const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const settleMutation = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
   const unsettleMutation = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
+  const removeWorktree = useAtomCommand(vcsEnvironment.removeWorktree, { reportFailure: false });
   const inFlightThreadKeys = useRef(new Set<string>());
 
   const executeAction = useCallback(
@@ -191,6 +197,42 @@ function useThreadActionExecutor(
           refreshArchivedThreadsForEnvironment(thread.environmentId);
         }
         onCompleted?.(action, thread);
+        if (action === "archive" && thread.worktreePath) {
+          const { environmentId } = thread;
+          void offerArchivedWorktreeRemoval({
+            thread,
+            archiveSequence: result.value.sequence,
+            registry: appAtomRegistry,
+            snapshotAtom: environmentSnapshotAtom(environmentId),
+            canRemove: () =>
+              appAtomRegistry.get(vcsEnvironment.removeWorktree.permissionAtom(environmentId)),
+            readPullRequest: (input) =>
+              executeAtomQuery(
+                appAtomRegistry,
+                linkedPullRequestSummaryAtom({ environmentId, input }),
+                {
+                  reportFailure: false,
+                },
+              ),
+            confirm: (copy) =>
+              new Promise((resolve) => {
+                showConfirmDialog({
+                  ...copy,
+                  cancelText: "Keep worktree",
+                  confirmText: "Delete",
+                  destructive: true,
+                  onCancel: () => resolve(false),
+                  onConfirm: () => resolve(true),
+                });
+              }),
+            remove: (input) => removeWorktree({ environmentId, input }),
+          }).catch((error: unknown) => {
+            Alert.alert(
+              "Could not delete worktree",
+              error instanceof Error ? error.message : "An error occurred.",
+            );
+          });
+        }
         return true;
       } finally {
         inFlightThreadKeys.current.delete(key);
@@ -200,6 +242,7 @@ function useThreadActionExecutor(
       archiveMutation,
       deleteMutation,
       onCompleted,
+      removeWorktree,
       settleMutation,
       unarchiveMutation,
       unsettleMutation,

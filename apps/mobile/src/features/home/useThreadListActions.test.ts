@@ -56,6 +56,9 @@ vi.mock("../../state/session", () => ({
 vi.mock("../../state/server", () => ({
   environmentServerConfigsAtom: "server-configs",
 }));
+vi.mock("../../state/shell", () => ({ environmentSnapshotAtom: vi.fn() }));
+vi.mock("../../state/pull-requests", () => ({ linkedPullRequestSummaryAtom: vi.fn() }));
+vi.mock("../../state/vcs", () => ({ vcsEnvironment: { removeWorktree: vi.fn() } }));
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
     set: (_atom: string, value: boolean) => {

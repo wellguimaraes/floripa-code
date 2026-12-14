@@ -14,6 +14,7 @@ import * as Path from "effect/Path";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
+import { adoptLegacyFloripaHome, resolveDefaultFloripaHome } from "@t3tools/shared/floripaHome";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
 import type { OtlpProtocol } from "@t3tools/shared/observability";
@@ -164,8 +165,10 @@ const make = Effect.fn("desktop.environment.make")(function* (
         ? path.join(homeDirectory, "Library", "Application Support")
         : Option.getOrElse(config.xdgConfigHome, () => path.join(homeDirectory, ".config"));
   const baseDir = resolveDesktopBaseDir({
-    homeDirectory,
-    joinPath: path.join,
+    defaultBaseDir: () =>
+      isDevelopment
+        ? resolveDefaultFloripaHome(homeDirectory)
+        : adoptLegacyFloripaHome(homeDirectory),
     t3Home: config.t3Home,
   });
   const rootDir = path.resolve(input.dirname, "../../..");

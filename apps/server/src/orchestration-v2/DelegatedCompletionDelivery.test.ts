@@ -1780,3 +1780,79 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
     }),
   );
 });
+
+it.layer(layerTest)("subagent detach", (it) => {
+  it.effect("detaches a delegated child only once its result reached the parent", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:detach-parent");
+      const projectId = ProjectId.make("project:detach");
+      const runId = RunId.make("run:detach-parent");
+      const rootNodeId = NodeId.make("node:detach-root");
+      yield* seedParentWithTerminalTask({
+        threadId,
+        projectId,
+        runId,
+        rootNodeId,
+        taskId: NodeId.make("node:detach-other"),
+        deliveryState: "delivered",
+        now,
+      });
+      const child = yield* seedRestartCancelledChild({
+        parentThreadId: threadId,
+        projectId,
+        parentRunId: runId,
+        rootNodeId,
+        name: "detach-child",
+        completionWake: "always",
+        continuationPending: false,
+        runStatus: "completed",
+        now,
+      });
+      const detach = (name: string, target: ThreadId) =>
+        orchestrator
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`command:detach:${name}`),
+            threadId: target,
+            detachFromParent: true,
+          })
+          .pipe(Effect.exit);
+
+      // The parent has not received the child's result yet.
+      assert.isTrue((yield* detach("early", child.childThreadId))._tag === "Failure");
+
+      const task = (yield* orchestrator.getThreadProjection(threadId)).subagents.find(
+        (row) => row.id === child.taskId,
+      )!;
+      yield* eventSink.write({
+        commandId: reconcileCommandId("detach-child-result"),
+        events: [
+          {
+            id: EventId.make("event:detach-child:result"),
+            type: "subagent.updated",
+            threadId,
+            runId,
+            nodeId: child.taskId,
+            driver,
+            providerInstanceId: modelSelection.instanceId,
+            occurredAt: now,
+            payload: { ...task, status: "completed", result: "child finished", completedAt: now },
+          },
+        ],
+      });
+
+      assert.isTrue((yield* detach("ready", child.childThreadId))._tag === "Success");
+      const detached = yield* orchestrator.getThreadProjection(child.childThreadId);
+      assert.deepEqual(detached.thread.lineage, {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: child.childThreadId,
+      });
+      // A top-level agent has no parent to leave.
+      assert.isTrue((yield* detach("again", child.childThreadId))._tag === "Failure");
+    }),
+  );
+});

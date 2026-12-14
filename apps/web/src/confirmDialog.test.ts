@@ -40,6 +40,7 @@ describe("confirm dialog coordinator", () => {
       variant: "destructive",
       anchor: null,
       rememberLabel: null,
+      worktreeName: null,
     });
 
     respondToConfirmDialog(true);
@@ -52,6 +53,7 @@ describe("confirm dialog coordinator", () => {
       variant: "destructive",
       anchor: null,
       rememberLabel: null,
+      worktreeName: null,
     });
 
     completeConfirmDialogClose();
@@ -63,7 +65,9 @@ describe("confirm dialog coordinator", () => {
   it("serializes concurrent confirmations", async () => {
     const unregister = registerConfirmDialogHost();
     const first = requireConfirmation(requestConfirmDialog("Delete the project?"));
-    const second = requireConfirmation(requestConfirmDialog("Delete the worktree too?"));
+    const second = requireConfirmation(
+      requestConfirmDialog("Delete the worktree too?", { worktreeName: "feature" }),
+    );
 
     respondToConfirmDialog(false);
     await expect(first).resolves.toBe(false);
@@ -73,6 +77,7 @@ describe("confirm dialog coordinator", () => {
       variant: "default",
       anchor: null,
       rememberLabel: null,
+      worktreeName: null,
     });
 
     completeConfirmDialogClose();
@@ -82,6 +87,7 @@ describe("confirm dialog coordinator", () => {
       variant: "default",
       anchor: null,
       rememberLabel: null,
+      worktreeName: "feature",
     });
 
     respondToConfirmDialog(true);

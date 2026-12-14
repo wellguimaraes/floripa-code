@@ -1,6 +1,10 @@
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import { createLinkedPullRequestSummaryAtomFamily } from "@t3tools/client-runtime/state/pull-requests";
 import { WS_METHODS } from "@t3tools/contracts";
 import { connectionAtomRuntime } from "../connection/runtime";
+
+export const linkedPullRequestSummaryAtom =
+  createLinkedPullRequestSummaryAtomFamily(connectionAtomRuntime);
 
 export const composerPullRequests = {
   list: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {

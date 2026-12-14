@@ -41,9 +41,9 @@ always means work:
   for a while. It may be thinking or stuck.
 - **Standing with a `!` or `?` balloon**: it needs your approval or has a question.
 - **On the beach**: it finished. It holds its arms up for the first 5 minutes
-  after its last reply, sits for the rest of the hour, then lies down. After a
-  day it goes fishing, from the pier or the far shore. Agents that finished most
-  recently rest furthest right.
+  after its last reply, sits for the rest of the hour, then lies down. Agents
+  that finished most recently rest furthest right. When every towel and chair
+  is taken, the oldest move out along the pier and fish there.
 - **On the beach with a red `×` over its head**: the run failed.
 - **Flat out on the sand with × eyes**: the agent hit its usage limit.
 
@@ -68,6 +68,11 @@ same rock pile on the agent's island, and its title is only the count, such
 as ×4. Clicking the copy opens the subagent that most needs attention. The copy
 stays by the pile while the agent is busy, and sits next to the agent on the
 beach.
+
+To make subagents agents of their own, right-click the agent or its copy and
+choose **Break out subagents**. Only finished subagents break out, and they stay
+out. A subagent the provider started by itself, such as one from Claude's Agent
+tool, still cannot take messages.
 
 ## Open the world
 

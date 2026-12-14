@@ -199,7 +199,7 @@ export function observeAssistantCitationSource({
             request.onComplete();
             toastManager.add({
               type: "warning",
-              title: "Could not open the cited response",
+              title: "Could not open the cited message",
               description: "Click the citation to try again.",
             });
           },
@@ -214,7 +214,7 @@ export function observeAssistantCitationSource({
         toastManager.add({
           type: "warning",
           title: "The quoted text has changed",
-          description: "Showing the source response. The saved quote is unchanged.",
+          description: "Showing the source message. The saved quote is unchanged.",
         });
       }
     }

@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import { LEGACY_HOME_DIRNAME } from "@t3tools/shared/floripaHome";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
@@ -134,6 +135,27 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
   );
 
 /**
+ * Floripa Code builds used to write their launcher to `~/.t3/bin`, where T3
+ * Code refuses to replace it. Removes it once the app's home has moved; a
+ * launcher T3 Code wrote stays.
+ */
+const removeLegacyLauncher = Effect.fn("desktop.cliShim.removeLegacy")(function* (
+  legacyPath: string,
+  shimPath: string,
+) {
+  if (legacyPath === shimPath) return;
+  const fs = yield* FileSystem.FileSystem;
+  const existing = yield* fs.readFileString(legacyPath).pipe(Effect.option);
+  if (Option.isNone(existing)) return;
+  const forkWritten =
+    existing.value.includes("runs the desktop app's bundled t3 CLI.") &&
+    !existing.value.includes("Written by T3 Code");
+  if (!forkWritten) return;
+  yield* fs.remove(legacyPath).pipe(Effect.ignore);
+  yield* logInfo("removed the launcher an earlier build left in ~/.t3", { legacyPath });
+});
+
+/**
  * Writes the packaged app's launcher to `<T3 home>/bin` and returns its path
  * for the backend's FLORIPACODE_CLI_PATH. Development builds run from a checkout
  * and get none.
@@ -174,6 +196,10 @@ export const install = Effect.gen(function* () {
       yield* fs.rename(staging, shimPath);
       yield* logInfo("installed t3 launcher", { shimPath });
     }
+    yield* removeLegacyLauncher(
+      path.join(environment.homeDirectory, LEGACY_HOME_DIRNAME, "bin", path.basename(shimPath)),
+      shimPath,
+    );
     return Option.some(shimPath);
   }).pipe(
     // Best-effort: nothing here may block the backend's start; commands then fall back to plain `t3`.
