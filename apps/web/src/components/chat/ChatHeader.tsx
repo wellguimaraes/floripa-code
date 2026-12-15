@@ -3,13 +3,13 @@ import {
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, CornerLeftUpIcon } from "lucide-react";
 import {
   memo,
   useCallback,
@@ -21,6 +21,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
+import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
@@ -40,7 +41,7 @@ import {
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useWorldLook } from "../world/worldLookStore";
+import { useWorldModeStore } from "../world/worldModeStore";
 import {
   WorldArchiveButton,
   WorldRecolorButton,
@@ -112,9 +113,11 @@ export const ChatHeader = memo(function ChatHeader({
     () => scopeThreadRef(activeThreadEnvironmentId, activeThreadId),
     [activeThreadEnvironmentId, activeThreadId],
   );
-  // In the world, the chat leads with its project and names its worktree under the title.
-  const worldLook = useWorldLook(scopedThreadKey(activeThreadRef));
-  const worldThread = useThreadShell(worldLook !== null && isServerThread ? activeThreadRef : null);
+  // In the world, the header sits in the composer: it leads with the project and names the
+  // worktree under the title. That holds for threads without a character on the map too, such as
+  // a subagent folded into its family's figure.
+  const inWorld = useWorldModeStore((state) => state.shown);
+  const worldThread = useThreadShell(inWorld && isServerThread ? activeThreadRef : null);
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
@@ -225,7 +228,7 @@ export const ChatHeader = memo(function ChatHeader({
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
-    world: worldLook !== null,
+    world: inWorld,
   });
   const titleButtonRef = useRef<HTMLButtonElement | null>(null);
   const titleMenuTimerRef = useRef<number | null>(null);
@@ -324,13 +327,13 @@ export const ChatHeader = memo(function ChatHeader({
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2",
         // The world's character keeps close to its title.
-        worldLook === null && "sm:gap-3",
+        !inWorld && "sm:gap-3",
         // The world's header sits in the composer, clear of the panel toggles.
-        worldLook === null && (rightPanelOpen ? "pr-10" : "pr-24"),
+        !inWorld && (rightPanelOpen ? "pr-10" : "pr-24"),
       )}
       onContextMenu={handleHeaderContextMenu}
     >
-      {worldLook !== null && activeProject ? (
+      {inWorld && activeProject ? (
         // A white tile keeps any icon legible on any background.
         <span className="flex shrink-0 rounded-md bg-white">
           {activeProjectIsScratch ? (
@@ -340,16 +343,14 @@ export const ChatHeader = memo(function ChatHeader({
           )}
         </span>
       ) : null}
-      {worldLook !== null ? (
+      {inWorld ? (
         // As tall as the project icon and the title and worktree beside it.
         <WorldRecolorButton threadRef={activeThreadRef} className="w-8 self-stretch" />
       ) : null}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* The project title is often just a folder name, so the sidebar's
             label for it sits above, matching the sidebar row. */}
-        {worldLook === null &&
-        activeProjectGroupLabel &&
-        activeProjectGroupLabel !== activeProjectName ? (
+        {!inWorld && activeProjectGroupLabel && activeProjectGroupLabel !== activeProjectName ? (
           <span className="min-w-0 truncate text-xs leading-4 font-medium text-secondary-label">
             {activeProjectGroupLabel}
           </span>
@@ -361,7 +362,7 @@ export const ChatHeader = memo(function ChatHeader({
           {/* The project always leads the header: knowing which project a
             thread lives in is priority zero, and the thread title alone
             doesn't answer it. */}
-          {worldLook === null && activeProject ? (
+          {!inWorld && activeProject ? (
             <>
               <WorkspaceBreadcrumbItem className="shrink">
                 <Tooltip>
@@ -395,7 +396,7 @@ export const ChatHeader = memo(function ChatHeader({
               </WorkspaceBreadcrumbSeparator>
             </>
           ) : null}
-          {worldLook === null && parentThreadLink ? (
+          {!inWorld && parentThreadLink ? (
             <>
               <WorkspaceBreadcrumbItem>
                 <Tooltip>
@@ -437,7 +438,7 @@ export const ChatHeader = memo(function ChatHeader({
                 className={cn(
                   "min-w-0 flex-1 rounded-sm bg-transparent text-sm font-medium text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring",
                   // The world's header leads with the title alone, so it reads larger.
-                  worldLook !== null && "text-base",
+                  inWorld && "text-base",
                 )}
                 defaultValue={renamingTitle}
                 onBlur={(event) => {
@@ -456,7 +457,7 @@ export const ChatHeader = memo(function ChatHeader({
                 onFocus={(event) => event.currentTarget.select()}
                 onKeyDown={handleRenameKeyDown}
               />
-            ) : isServerThread && worldLook === null ? (
+            ) : isServerThread && !inWorld ? (
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -473,9 +474,7 @@ export const ChatHeader = memo(function ChatHeader({
                   }
                 >
                   <h2 className="min-w-0">
-                    <WorkspaceBreadcrumbText className={cn(worldLook !== null && "text-base")}>
-                      {activeThreadTitle}
-                    </WorkspaceBreadcrumbText>
+                    <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
                   </h2>
                   <ChevronDownIcon
                     aria-hidden
@@ -501,7 +500,7 @@ export const ChatHeader = memo(function ChatHeader({
                 >
                   <WorkspaceBreadcrumbText
                     // Titles are often a lowercase first message; the world header reads as a heading.
-                    className={cn(worldLook !== null && "text-base first-letter:uppercase")}
+                    className={cn(inWorld && "text-base first-letter:uppercase")}
                   >
                     {activeThreadTitle}
                   </WorkspaceBreadcrumbText>
@@ -517,8 +516,25 @@ export const ChatHeader = memo(function ChatHeader({
           </span>
         ) : null}
       </div>
-      {worldLook !== null && isServerThread ? (
+      {inWorld && isServerThread ? (
         <span className="flex shrink-0 items-center gap-0.5">
+          {parentThreadLink ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Open parent agent: ${parentThreadLink.title}`}
+                    onClick={() => onOpenThread(parentThreadLink.threadId)}
+                  />
+                }
+              >
+                <CornerLeftUpIcon className="size-4" />
+              </TooltipTrigger>
+              <TooltipPopup side="top">Open parent agent: {parentThreadLink.title}</TooltipPopup>
+            </Tooltip>
+          ) : null}
           {renamingTitle === null ? (
             <WorldRegenerateTitleButton threadRef={activeThreadRef} />
           ) : null}
