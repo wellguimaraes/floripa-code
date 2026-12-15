@@ -87,7 +87,9 @@ export const WorktreeSwitcher = memo(function WorktreeSwitcher(props: {
   const current = entries.find((entry) => entry.scopeKey === scope.scopeKey);
   const name = scope.worktreePath === null ? "Main worktree" : lastSegment(scope.worktreePath);
   const branch = current?.branch ?? null;
-  const showBranch = branch !== null && branch !== name && !branch.endsWith(`/${name}`);
+  // Worktree folders are named after their branch, with its slashes as dashes.
+  const showBranch =
+    branch !== null && branch.replaceAll("/", "-") !== name && !branch.endsWith(`/${name}`);
   const title = props.variant === "title";
   // Worktree folders are often generated (e.g. `t3-8f432bc3`), and "Main worktree" says little
   // as a heading, so the heading names the branch.
