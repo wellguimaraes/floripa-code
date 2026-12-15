@@ -156,6 +156,11 @@ type OpenRunOwnedSubagentProjection = {
   readonly linkedChildThreadIds: ReadonlySet<ThreadId>;
 };
 
+type LostRunWork = {
+  readonly toolCalls: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly providerTurn: OrchestrationV2ProviderTurn | null;
+};
+
 type RunOwnedSubagentTerminalStatus = Extract<
   OrchestrationV2Subagent["status"],
   "interrupted" | "failed" | "cancelled"
@@ -475,6 +480,8 @@ export class RunExecutionStartError extends Schema.TaggedError<RunExecutionStart
   }
 }
 
+const isProviderEventStreamError = Schema.is(ProviderAdapter.ProviderAdapterEventStreamError);
+
 export class RunExecutionIngestError extends Schema.TaggedError<RunExecutionIngestError>()(
   "RunExecutionIngestError",
   {
@@ -486,6 +493,7 @@ export class RunExecutionIngestError extends Schema.TaggedError<RunExecutionInge
     return `Failed while ingesting orchestration V2 run execution ${this.runId}.`;
   }
 }
+const isRunExecutionIngestError = Schema.is(RunExecutionIngestError);
 
 export const RunExecutionServiceV2Error = Schema.Union([
   RunExecutionStartError,
@@ -518,6 +526,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
+  /** True once the thread is bound to another checkout than the one this run started in. */
+  readonly hasWorkspaceMoved?: () => Effect.Effect<boolean, never>;
   readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
@@ -566,12 +576,17 @@ export const layer: Layer.Layer<
       readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
       readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
       readonly openRunOwnedSubagents?: OpenRunOwnedSubagentProjection;
+      /** How open subagents end, when that differs from how the run itself ends. */
+      readonly openRunOwnedSubagentsTerminal?: ProviderTerminalEvent;
+      /** Work whose process is gone, so nothing else will report how it ended. */
+      readonly lostWork?: LostRunWork;
       readonly terminal: ProviderTerminalEvent;
       readonly failureItemPersisted: boolean;
       readonly refreshAfterTurn: Effect.Effect<void>;
       readonly writeIfRunCurrent?: {
         readonly activeAttemptId: RunAttemptId;
         readonly expectedStatus: OrchestrationV2Run["status"];
+        readonly unlessInterruptRequested?: boolean;
       };
     }) =>
       Effect.gen(function* () {
@@ -617,7 +632,7 @@ export const layer: Layer.Layer<
               yield* input.refreshAfterTurn;
             }
           }
-          return;
+          return false;
         }
         const allocateEventId = () => idAllocator.allocate.event({ threadId: input.run.threadId });
         const open = input.openRunOwnedSubagents ?? emptyOpenRunOwnedSubagentProjection();
@@ -626,16 +641,42 @@ export const layer: Layer.Layer<
           open.turnItems.size > 0 ||
           open.childTurnItems.size > 0 ||
           open.nodes.size > 0;
+        const subagentTerminal = input.openRunOwnedSubagentsTerminal ?? input.terminal;
         const cascadedSubagentEvents =
-          isRunOwnedSubagentTerminalStatus(input.terminal.status) && hasOpenSubagentProjection
+          isRunOwnedSubagentTerminalStatus(subagentTerminal.status) && hasOpenSubagentProjection
             ? yield* cascadeTerminalizeRunOwnedSubagents({
                 run: input.run,
                 open,
-                status: input.terminal.status,
+                status: subagentTerminal.status,
                 completedAt,
                 allocateEventId,
               })
             : [];
+        const lostWorkEvents: Array<OrchestrationV2DomainEvent> = [];
+        for (const turnItem of input.lostWork?.toolCalls ?? []) {
+          lostWorkEvents.push({
+            id: yield* allocateEventId(),
+            type: "turn-item.updated",
+            threadId: turnItem.threadId,
+            runId: input.run.id,
+            ...(turnItem.nodeId === null ? {} : { nodeId: turnItem.nodeId }),
+            providerInstanceId: input.run.providerInstanceId,
+            occurredAt: completedAt,
+            payload: { ...turnItem, status: "interrupted", completedAt, updatedAt: completedAt },
+          });
+        }
+        if (input.lostWork?.providerTurn != null) {
+          lostWorkEvents.push({
+            id: yield* allocateEventId(),
+            type: "provider-turn.updated",
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            nodeId: input.rootNode.id,
+            providerInstanceId: input.run.providerInstanceId,
+            occurredAt: completedAt,
+            payload: { ...input.lostWork.providerTurn, status: "interrupted", completedAt },
+          });
+        }
         const persistedStatus =
           input.terminal.status === "completed" ? "waiting" : input.terminal.status;
         // Completion cohorts are advanced by Orchestrator while a provider
@@ -657,6 +698,7 @@ export const layer: Layer.Layer<
         const finalizedProviderThread: OrchestrationV2ProviderThread = {
           ...input.providerThread,
           status: finalProviderThreadStatus(input.terminal.threadDisposition),
+          ...(input.lostWork === undefined ? {} : { pendingBackgroundTasks: [] }),
           updatedAt: completedAt,
         };
         const runEventId = yield* allocateEventId();
@@ -690,6 +732,7 @@ export const layer: Layer.Layer<
             // Terminalize open run-owned subagent rows before the root run
             // settles so projections never keep a forever-running subagent card.
             ...cascadedSubagentEvents,
+            ...lostWorkEvents,
             ...(finalizedAttempt === null
               ? []
               : [
@@ -784,16 +827,31 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             activeAttemptId: input.writeIfRunCurrent.activeAttemptId,
             expectedStatus: input.writeIfRunCurrent.expectedStatus,
+            ...(input.writeIfRunCurrent.unlessInterruptRequested === true
+              ? {
+                  unlessInterruptRequested: {
+                    requestId: idAllocator.derive.runSignalTurnItem({
+                      runId: input.run.id,
+                      signal: "interrupt-request",
+                    }),
+                    resultId: idAllocator.derive.runSignalTurnItem({
+                      runId: input.run.id,
+                      signal: "interrupt-result",
+                    }),
+                  },
+                }
+              : {}),
             events: finalization.events,
             effects: finalization.effects,
           });
           if (!result.committed) {
-            return;
+            return false;
           }
         } else {
           yield* eventSink.writeWithEffects(finalization);
         }
         yield* input.refreshAfterTurn;
+        return true;
       });
 
     return RunExecutionServiceV2.of({
@@ -811,6 +869,12 @@ export const layer: Layer.Layer<
               ),
             ),
           );
+          const failedProviderTurnId =
+            input.attempt.providerTurnId ??
+            idAllocator.derive.providerTurn({
+              driver: input.providerThread.driver,
+              nativeTurnId: `failed:${input.attempt.id}`,
+            });
           const makeFailedTerminalEvent = (
             failure: OrchestrationV2ProviderFailure,
             failureItemOrdinal: number,
@@ -818,12 +882,7 @@ export const layer: Layer.Layer<
             type: "turn.terminal",
             driver: input.providerThread.driver,
             providerThreadId: input.providerThread.id,
-            providerTurnId:
-              input.attempt.providerTurnId ??
-              idAllocator.derive.providerTurn({
-                driver: input.providerThread.driver,
-                nativeTurnId: `failed:${input.attempt.id}`,
-              }),
+            providerTurnId: failedProviderTurnId,
             runOrdinal: input.run.ordinal,
             failureItemOrdinal,
             status: "failed",
@@ -959,44 +1018,65 @@ export const layer: Layer.Layer<
             ReadonlySet<OrchestrationV2TurnItem["id"]>
           >(new Set(inheritedBackgroundTurnItemsById.keys()));
           const openRunOwnedSubagents = yield* Ref.make(emptyOpenRunOwnedSubagentProjection());
-          const finalizeRootRun = (terminal: ProviderTerminalEvent) =>
+          const openRootToolCalls = yield* Ref.make<
+            ReadonlyMap<TurnItemId, OrchestrationV2TurnItem>
+          >(new Map());
+          const openRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
+          const workspaceHandedOff = Effect.suspend(() =>
+            input.shouldFinalizeRun === undefined || input.hasWorkspaceMoved === undefined
+              ? Effect.succeed(false)
+              : input.hasWorkspaceMoved(),
+          );
+          const finalizeRootRun = (terminal: ProviderTerminalEvent, lostWork?: LostRunWork) =>
             Effect.gen(function* () {
               if (yield* Ref.get(rootRunFinalized)) {
                 return;
               }
               const providerThread = yield* Ref.get(latestProviderThread);
               const openSubagents = yield* Ref.get(openRunOwnedSubagents);
-              yield* writeFinalRunEvents({
-                run: input.run,
-                rootNode: input.rootNode,
-                checkpointScope: input.checkpointScope,
-                providerThread,
-                attempt: input.attempt,
-                ...(input.shouldFinalizeRun === undefined
-                  ? {}
-                  : {
-                      shouldFinalizeRun: input.shouldFinalizeRun,
-                      // Stop may commit between the ownership read and this
-                      // terminal write. Gate the events and checkpoint together.
-                      writeIfRunCurrent: {
-                        activeAttemptId: input.attempt.id,
-                        expectedStatus: "running" as const,
-                      },
-                    }),
-                ...(input.hasUnpairedRunInterruptRequest === undefined
-                  ? {}
-                  : {
-                      hasUnpairedRunInterruptRequest: input.hasUnpairedRunInterruptRequest,
-                    }),
-                openRunOwnedSubagents: openSubagents,
-                terminal,
-                failureItemPersisted: terminal.status === "failed",
-                refreshAfterTurn,
-              }).pipe(
-                Effect.mapError(
-                  (cause) => new RunExecutionIngestError({ runId: input.run.id, cause }),
-                ),
-              );
+              const writeTerminal = (settledTerminal: ProviderTerminalEvent) =>
+                writeFinalRunEvents({
+                  run: input.run,
+                  rootNode: input.rootNode,
+                  checkpointScope: input.checkpointScope,
+                  providerThread,
+                  attempt: input.attempt,
+                  ...(input.shouldFinalizeRun === undefined
+                    ? {}
+                    : {
+                        shouldFinalizeRun: input.shouldFinalizeRun,
+                        // Stop may commit between the ownership read and this
+                        // terminal write. Gate the events and checkpoint together.
+                        writeIfRunCurrent: {
+                          activeAttemptId: input.attempt.id,
+                          expectedStatus: "running" as const,
+                          unlessInterruptRequested: settledTerminal !== terminal,
+                        },
+                      }),
+                  ...(input.hasUnpairedRunInterruptRequest === undefined
+                    ? {}
+                    : {
+                        hasUnpairedRunInterruptRequest: input.hasUnpairedRunInterruptRequest,
+                      }),
+                  openRunOwnedSubagents: openSubagents,
+                  openRunOwnedSubagentsTerminal: terminal,
+                  ...(lostWork === undefined ? {} : { lostWork }),
+                  terminal: settledTerminal,
+                  failureItemPersisted: settledTerminal.status === "failed",
+                  refreshAfterTurn,
+                }).pipe(
+                  Effect.mapError(
+                    (cause) => new RunExecutionIngestError({ runId: input.run.id, cause }),
+                  ),
+                );
+              // A workspace handoff detaches the session and stops the turn that
+              // asked for it: the run completes, while its native subagents still
+              // settle as interrupted. The completed write is refused once a Stop
+              // request is stored, so a racing Stop stays authoritative.
+              const handedOff = terminal.status === "interrupted" && (yield* workspaceHandedOff);
+              if (!handedOff || !(yield* writeTerminal({ ...terminal, status: "completed" }))) {
+                yield* writeTerminal(terminal);
+              }
               if (isRunOwnedSubagentTerminalStatus(terminal.status)) {
                 yield* Ref.set(openRunOwnedSubagents, emptyOpenRunOwnedSubagentProjection());
               }
@@ -1012,7 +1092,14 @@ export const layer: Layer.Layer<
                 const isRoot =
                   event.providerTurn.runAttemptId === input.attempt.id ||
                   event.providerTurn.id === routing.rootProviderTurnId;
-                if (!isRoot) {
+                if (isRoot) {
+                  yield* Ref.set(
+                    openRootProviderTurn,
+                    isTerminalProviderTurnStatus(event.providerTurn.status)
+                      ? null
+                      : event.providerTurn,
+                  );
+                } else {
                   yield* Ref.update(activeChildProviderTurns, (current) => {
                     const next = new Set(current);
                     if (isTerminalProviderTurnStatus(event.providerTurn.status)) {
@@ -1117,6 +1204,23 @@ export const layer: Layer.Layer<
                       childTurnItems.set(event.turnItem.id, event.turnItem);
                     }
                     return { ...current, childTurnItems };
+                  });
+                }
+                // Subagent rows end through the cascade instead.
+                if (
+                  belongsToRootRun &&
+                  event.turnItem.type !== "subagent" &&
+                  backgroundCapableTurnItemTypes.has(event.turnItem.type)
+                ) {
+                  const toolCall = event.turnItem;
+                  yield* Ref.update(openRootToolCalls, (current) => {
+                    const next = new Map(current);
+                    if (isSettledTurnItemStatus(toolCall.status)) {
+                      next.delete(toolCall.id);
+                    } else {
+                      next.set(toolCall.id, toolCall);
+                    }
+                    return next;
                   });
                 }
                 if (belongsToRootRun && event.turnItem.type === "subagent") {
@@ -1286,6 +1390,38 @@ export const layer: Layer.Layer<
                   return;
                 }
                 yield* finalizeRootRun(terminal);
+              }),
+            ),
+            // An exclusive session closes when its thread detaches, and no terminal
+            // event follows. After a workspace handoff that is how the turn ends.
+            Effect.catchCause((cause) =>
+              Effect.gen(function* () {
+                const failure = Cause.squash(cause);
+                if (
+                  !isRunExecutionIngestError(failure) ||
+                  !isProviderEventStreamError(failure.cause) ||
+                  failure.cause.detachedThreadId !== input.run.threadId ||
+                  !(yield* workspaceHandedOff)
+                ) {
+                  return yield* Effect.failCause(cause);
+                }
+                yield* finalizeRootRun(
+                  {
+                    type: "turn.terminal",
+                    driver: input.providerThread.driver,
+                    providerThreadId: input.providerThread.id,
+                    providerTurnId:
+                      (yield* Ref.get(eventRouting)).rootProviderTurnId ?? failedProviderTurnId,
+                    runOrdinal: input.run.ordinal,
+                    status: "interrupted",
+                    failure: null,
+                    threadDisposition: "reusable",
+                  },
+                  {
+                    toolCalls: [...(yield* Ref.get(openRootToolCalls)).values()],
+                    providerTurn: yield* Ref.get(openRootProviderTurn),
+                  },
+                );
               }),
             ),
             Effect.catchCause((cause) =>

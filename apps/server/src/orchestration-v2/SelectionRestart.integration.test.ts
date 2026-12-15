@@ -15,6 +15,7 @@ import {
   ProviderTurnId,
   type RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -87,6 +88,8 @@ function makeRestartAdapter(
   state: Ref.Ref<RestartAdapterState>,
   sessionCapabilities: OrchestrationV2ProviderCapabilities = pooledCapabilities,
   providerInstanceId = initialSelection.instanceId,
+  /** A tool call each held turn leaves running. */
+  heldToolCallId?: TurnItemId,
 ): ProviderAdapter.ProviderAdapterV2["Service"] {
   return {
     instanceId: providerInstanceId,
@@ -253,6 +256,31 @@ function makeRestartAdapter(
                     completedAt: null,
                   },
                 });
+                if (heldToolCallId !== undefined && input.runOrdinal === 1) {
+                  yield* Queue.offer(events, {
+                    type: "turn_item.updated",
+                    driver,
+                    turnItem: {
+                      id: heldToolCallId,
+                      threadId: input.threadId,
+                      runId: input.runId,
+                      nodeId: input.rootNodeId,
+                      providerThreadId: input.providerThread.id,
+                      providerTurnId: active.providerTurnId,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal: input.providerTurnOrdinal * 100 + 1,
+                      status: "running",
+                      title: null,
+                      startedAt: occurredAt,
+                      completedAt: null,
+                      updatedAt: occurredAt,
+                      type: "dynamic_tool",
+                      toolName: "mcp__floripa-code__t3_worktree_handoff",
+                      input: {},
+                    },
+                  });
+                }
                 return;
               }
               yield* publishTerminal(active, "completed");
@@ -701,6 +729,170 @@ it.live.each(["stopped", "error"] as const)(
         assert.equal(servingSession?.model, replacementSelection.model);
       }),
     ),
+);
+
+// An exclusive session closes on detach; that failed the run, held the queue and left the tool call running.
+it.live.each(["pooled", "exclusive"] as const)(
+  "a workspace handoff on a %s session completes its run and starts the queued continuation",
+  (mode) =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace(`workspace-handoff-${mode}`);
+      const handoffCwd = yield* checkpointWorkspace(`workspace-handoff-${mode}-target`);
+      const threadId = ThreadId.make(`thread:workspace-handoff:${mode}`);
+      const state = yield* Ref.make<RestartAdapterState>({
+        activeTurn: null,
+        opened: [],
+        started: [],
+        closedSessionCount: 0,
+        failedReplacementOpen: false,
+      });
+      const toolCallId = TurnItemId.make(`turn-item:workspace-handoff:${mode}`);
+      const base = makeRestartAdapter(
+        state,
+        mode === "pooled" ? pooledCapabilities : exclusiveCapabilities,
+        initialSelection.instanceId,
+        mode === "pooled" ? undefined : toolCallId,
+      );
+      // A session that closes on detach is never asked to interrupt: Claude's cannot answer.
+      const adapter: ProviderAdapter.ProviderAdapterV2["Service"] =
+        mode === "pooled"
+          ? base
+          : {
+              ...base,
+              openSession: (input) =>
+                base.openSession(input).pipe(
+                  Effect.map((session) => ({
+                    ...session,
+                    interruptTurn: () => Effect.die("an exclusive handoff must not interrupt"),
+                  })),
+                ),
+            };
+      const layerRegistry = ProviderAdapterRegistry.layerSingle(adapter);
+
+      const projection = yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:workspace-handoff:create"),
+          threadId,
+          projectId: ProjectId.make("project:workspace-handoff"),
+          title: "Workspace handoff",
+          modelSelection: initialSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+        });
+        const running = yield* eventSink
+          .stream({
+            threadId,
+            afterSequence: yield* eventSink.latestSequence({ threadId }),
+          })
+          .pipe(
+            Stream.map((stored) => stored.event),
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:workspace-handoff:first"),
+          threadId,
+          messageId: MessageId.make("message:workspace-handoff:first"),
+          text: "move to a worktree",
+          attachments: [],
+          modelSelection: initialSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* Fiber.join(running);
+        yield* worker.drain();
+
+        const settled = yield* eventSink
+          .stream({
+            threadId,
+            afterSequence: yield* eventSink.latestSequence({ threadId }),
+          })
+          .pipe(
+            Stream.map((stored) => stored.event),
+            Stream.filter(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.status !== "running" &&
+                event.payload.status !== "queued" &&
+                event.payload.status !== "starting",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        // What t3_worktree_handoff dispatches while the calling turn is still running.
+        const bound = yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:workspace-handoff:rebind"),
+          threadId,
+          branch: "repro-handoff",
+          worktreePath: handoffCwd,
+          continuation: {
+            messageId: MessageId.make("message:workspace-handoff:continuation"),
+            text: "continue in the worktree",
+          },
+        });
+        // The detach can settle the run at once, so its follow-up must exist in the same commit.
+        assert.deepEqual(
+          bound.storedEvents.flatMap(({ event }) =>
+            event.type === "run.created" ? [event.payload.status] : [],
+          ),
+          ["queued"],
+        );
+        yield* Fiber.join(settled);
+        yield* worker.drain();
+        return yield* orchestrator.getThreadProjection(threadId);
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: `workspace-handoff-${mode}` },
+            layerRegistry,
+          ),
+        ),
+      );
+
+      assert.equal(projection.thread.worktreePath, handoffCwd);
+      assert.equal(projection.runs[0]?.status, "completed");
+      assert.isNotNull(projection.runs[0]?.checkpointId ?? null);
+      assert.isFalse(
+        projection.turnItems.some(
+          (item) => item.type === "run_interrupt_result" || item.type === "error",
+        ),
+        "an intentional workspace handoff must not project an interrupt result or a failure",
+      );
+      if (mode === "exclusive") {
+        assert.equal(
+          projection.turnItems.find((item) => item.id === toolCallId)?.status,
+          "interrupted",
+        );
+        assert.equal(
+          projection.providerTurns.find(
+            (turn) => turn.runAttemptId === projection.runs[0]?.activeAttemptId,
+          )?.status,
+          "interrupted",
+        );
+      }
+      assert.deepEqual(
+        (yield* Ref.get(state)).started.map((turn) => turn.cwd),
+        [cwd, handoffCwd],
+      );
+    }),
 );
 
 it.live("detaches the old provider session after an active provider handoff", () =>

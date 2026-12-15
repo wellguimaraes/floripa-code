@@ -3581,6 +3581,31 @@ it.effect("refreshes pull requests after a provider stream exits with an error",
   }),
 );
 
+it.effect.each([
+  { name: "completes a run", moved: true, stopRequested: false, expected: "waiting" },
+  { name: "keeps Stop on a run", moved: true, stopRequested: true, expected: "interrupted" },
+  { name: "fails an unmoved run", moved: false, stopRequested: false, expected: "failed" },
+])("$name when its thread detaches from the session", ({ name, moved, stopRequested, expected }) =>
+  Effect.gen(function* () {
+    const { observed } = yield* captureRootRunTermination({
+      key: `detached:${name}`,
+      shouldFinalizeRun: () => Effect.succeed(true),
+      hasWorkspaceMoved: () => Effect.succeed(moved),
+      stopRequested,
+      events: (ids) =>
+        Stream.fail(
+          new ProviderAdapter.ProviderAdapterEventStreamError({
+            driver,
+            providerSessionId: ProviderSessionId.make("session:detached"),
+            detachedThreadId: ids.threadId,
+            cause: "Workspace changed.",
+          }),
+        ),
+    });
+    assert.deepEqual(observed, [`run:${expected}`, "pull-requests-refreshed"]);
+  }),
+);
+
 it.effect("refreshes pull requests only once when startup failure closes its event stream", () =>
   Effect.gen(function* () {
     const ingestionStarted = yield* Deferred.make<void>();
@@ -3628,6 +3653,9 @@ function captureRootRunTermination(input: {
   readonly shouldFinalizeRun: () => Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>;
   readonly rejectTerminalWrite?: boolean;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
+  readonly hasWorkspaceMoved?: () => Effect.Effect<boolean, never>;
+  /** The sink refuses a write guarded against Stop once a Stop request is stored. */
+  readonly stopRequested?: boolean;
   readonly seedOpenSubagent?: boolean;
   readonly events?: (
     ids: BackgroundScenarioIds,
@@ -3692,7 +3720,10 @@ function captureRootRunTermination(input: {
               Effect.gen(function* () {
                 const effects = payload.effects ?? [];
                 yield* Ref.update(submittedEffects, (current) => [...current, ...effects]);
-                if (input.rejectTerminalWrite === true) {
+                if (
+                  input.rejectTerminalWrite === true ||
+                  (input.stopRequested === true && payload.unlessInterruptRequested !== undefined)
+                ) {
                   return { committed: false, storedEvents: [] };
                 }
                 yield* Ref.update(committedEffects, (current) => [...current, ...effects]);
@@ -3784,6 +3815,9 @@ function captureRootRunTermination(input: {
           : {
               hasUnpairedRunInterruptRequest: input.hasUnpairedRunInterruptRequest,
             }),
+        ...(input.hasWorkspaceMoved === undefined
+          ? {}
+          : { hasWorkspaceMoved: input.hasWorkspaceMoved }),
         message: {
           messageId: MessageId.make(`message:${input.key}`),
           text: "interrupt projection",
