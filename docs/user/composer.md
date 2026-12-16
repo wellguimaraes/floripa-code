@@ -101,7 +101,7 @@ Leaving reasoning level or service tier unset uses the provider's own configurat
 
 On web and desktop, select text within one assistant response or one of your sent
 messages and choose **Cite in composer**. You can add a comment about the quote and write instructions
-around it.
+around it. This also works in the world's reply bubble.
 
 Select the quote in a draft or sent message to return to its source. If the source
 is unavailable or has changed, the saved quote remains readable.
