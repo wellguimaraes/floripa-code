@@ -341,6 +341,15 @@ export function observeAssistantCitationSource({
   return dispose;
 }
 
+/** Marks an element as a message's citable text, for the selection toolbar and its comment. */
+export function assistantCitationSourceProps(messageId: MessageId, threadRef?: ScopedThreadRef) {
+  return {
+    "data-assistant-citation-source": messageId,
+    "data-assistant-citation-environment": threadRef?.environmentId,
+    "data-assistant-citation-thread": threadRef?.threadId,
+  };
+}
+
 export function AssistantCitationSource({
   messageId,
   threadRef,
@@ -365,12 +374,7 @@ export function AssistantCitationSource({
   }, [itemKey, listRef, messageId, request]);
 
   return (
-    <div
-      ref={rootRef}
-      data-assistant-citation-source={messageId}
-      data-assistant-citation-environment={threadRef?.environmentId}
-      data-assistant-citation-thread={threadRef?.threadId}
-    >
+    <div ref={rootRef} {...assistantCitationSourceProps(messageId, threadRef)}>
       {children}
     </div>
   );

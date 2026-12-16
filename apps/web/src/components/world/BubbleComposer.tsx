@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ChatAttachment, EnvironmentId, ServerProvider } from "@t3tools/contracts";
+import type {
+  AssistantCitation,
+  ChatAttachment,
+  EnvironmentId,
+  ServerProvider,
+} from "@t3tools/contracts";
 import { LoaderIcon, MicIcon, PaperclipIcon, SendHorizontalIcon, SquareIcon } from "lucide-react";
 import {
   type CSSProperties,
@@ -14,10 +19,15 @@ import {
   useState,
 } from "react";
 
-import { type ComposerSlashCommand, collapseExpandedComposerCursor } from "../../composer-logic";
+import {
+  type ComposerSlashCommand,
+  collapseExpandedComposerCursor,
+  insertAssistantCitation,
+} from "../../composer-logic";
 import { useTheme } from "../../hooks/useTheme";
 import { copiesSelection, resolveShortcutCommand } from "../../keybindings";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import type { AssistantCitationSourceAnchor } from "../../lib/assistantTextSelection";
 import { cn, isMacPlatform } from "../../lib/utils";
 import {
   collectInlineContextIds,
@@ -68,6 +78,11 @@ export function isInsideWorldBubble(target: EventTarget | null): boolean {
 
 export interface BubbleComposerHandle {
   readonly focusAtEnd: () => void;
+  /** Quotes a message at the caret and opens its comment box. False while the text is locked. */
+  readonly cite: (
+    citation: AssistantCitation,
+    sourceAnchor: AssistantCitationSourceAnchor,
+  ) => boolean;
 }
 
 /** The caret at the end of the text, counted the way the editor counts it. */
@@ -168,7 +183,6 @@ export function BubbleComposer(props: {
   }, [text]);
   const frame = useRef<HTMLDivElement>(null);
   const editor = useRef<ComposerPromptEditorHandle>(null);
-  useImperativeHandle(props.ref, () => ({ focusAtEnd: () => editor.current?.focusAtEnd() }), []);
   const [cursor, setCursor] = useState(() => endOf(text));
   // Text set from outside the editor (voice, a pick) leaves the caret at its end.
   const replaceText = (next: string, nextCursor = endOf(next)) => {
@@ -277,6 +291,29 @@ export function BubbleComposer(props: {
     replaceText(typedBeforeVoice.current);
     editor.current?.focusAtEnd();
   };
+  useImperativeHandle(props.ref, () => ({
+    focusAtEnd: () => editor.current?.focusAtEnd(),
+    cite: (citation, sourceAnchor) => {
+      // Speech rewrites the text as it arrives, which would drop the quote.
+      if (editor.current === null || busy || voice.phase !== "idle") return false;
+      const current = latestText.current;
+      const at = editor.current.readSnapshot().expandedCursor;
+      const {
+        text: next,
+        cursor: end,
+        ...inserted
+      } = insertAssistantCitation(current, at, citation);
+      editor.current.requestCitationComment({
+        previousValue: current,
+        value: next,
+        sourceAnchor,
+        ...inserted,
+      });
+      // No focus here: the comment box takes it, and hands it to the editor when it closes.
+      replaceText(next, collapseExpandedComposerCursor(next, end));
+      return true;
+    },
+  }));
   const canTalk = () => voiceInputSupported() && voice.phase === "idle" && !busy;
 
   // A press on the mic starts listening. Held, letting go ends the take; tapped, the
@@ -702,6 +739,7 @@ export function BubbleComposer(props: {
               else onSubmit(latestText.current);
               return true;
             }}
+            onCitationSubmitAndSend={() => onSubmit(latestText.current)}
             onPaste={(event) => {
               const files = Array.from(event.clipboardData.files);
               const plainText = event.clipboardData.getData("text/plain");

@@ -4,6 +4,7 @@ import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSki
 import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import {
+  type AssistantCitation,
   isProviderNativeSubagentThread,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ScopedThreadRef,
@@ -19,9 +20,10 @@ import {
   RefreshCwIcon,
   XIcon,
 } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { isStandaloneArchiveAgentPrompt } from "../../composer-logic";
+import type { AssistantCitationSourceAnchor } from "../../lib/assistantTextSelection";
 import { standaloneModelContext } from "../../lib/modelContext";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -51,6 +53,8 @@ import {
   useLinkedThreadPullRequest,
 } from "../ThreadStatusIndicators";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "../chat/composerPromptHistory";
+import { assistantCitationSourceProps } from "../chat/AssistantCitationSource";
+import { AssistantSelectionToolbar } from "../chat/AssistantSelectionToolbar";
 import { BackgroundWorkCard } from "../chat/BackgroundWorkCard";
 import { ComposerBanner } from "../chat/ComposerBanner";
 import { ComposerEffortColumn, describeComposerEffort } from "../chat/ComposerModelEffort";
@@ -172,6 +176,12 @@ export function WorldBubble(props: {
   // The exchange opens scrolled to its end, where the latest words are, and follows the agent's
   // work as it grows unless you scrolled up to read.
   const exchange = useRef<HTMLDivElement>(null);
+  // Held as state too: the Cite toolbar listens on it once it is mounted.
+  const [exchangeElement, setExchangeElement] = useState<HTMLDivElement | null>(null);
+  const attachExchange = useCallback((element: HTMLDivElement | null) => {
+    exchange.current = element;
+    setExchangeElement(element);
+  }, []);
   const exchangeContent = useRef<HTMLDivElement>(null);
   const exchangeFooter = useRef<HTMLDivElement>(null);
   const followingEnd = useRef(true);
@@ -317,6 +327,17 @@ export function WorldBubble(props: {
   );
   // An edit in progress keeps the text box for the queued message.
   const asking = editing === null && question.request !== null && question.answerable;
+
+  // Text selected in the exchange is quoted in the text box, as in the chat.
+  const cite = (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => {
+    if (asking) {
+      showError("Answer the question before citing.");
+      return false;
+    }
+    if (composer.current?.cite(citation, sourceAnchor) === true) return true;
+    showError("The text box is busy. Try citing again in a moment.");
+    return false;
+  };
 
   const saveEdit = async (said: string, edit: QueuedRunEdit) => {
     if (state.phase === "sending" || attachments.preparing) return;
@@ -621,7 +642,8 @@ export function WorldBubble(props: {
           which stays pinned on top. Ruled off below, edge to edge, like the header; gone while
           empty. */}
       <div
-        ref={exchange}
+        ref={attachExchange}
+        data-assistant-citation-viewport="true"
         onScroll={(event) => {
           const element = event.currentTarget;
           // A pin heads its exchange's box: it sticks once that box starts above the top,
@@ -755,6 +777,13 @@ export function WorldBubble(props: {
           />
         </div>
       </div>
+      {!readOnly ? (
+        <AssistantSelectionToolbar
+          viewport={exchangeElement}
+          threadRef={threadDraftTarget}
+          onCite={cite}
+        />
+      ) : null}
     </>
   );
 
@@ -990,14 +1019,16 @@ function ExchangePin(props: {
               </div>
             ) : null}
             {!attachmentOnly ? (
-              <ClampedUserMessage
-                message={message}
-                chips={props.chips}
-                interactive
-                lines={3}
-                expanded={expanded}
-                onImageExpand={setExpandedImage}
-              />
+              <div {...assistantCitationSourceProps(message.id, props.threadRef)}>
+                <ClampedUserMessage
+                  message={message}
+                  chips={props.chips}
+                  interactive
+                  lines={3}
+                  expanded={expanded}
+                  onImageExpand={setExpandedImage}
+                />
+              </div>
             ) : images.length < attachmentCount ? (
               <span className="line-clamp-2">
                 {`${attachmentCount} ${attachmentCount === 1 ? "attachment" : "attachments"}`}

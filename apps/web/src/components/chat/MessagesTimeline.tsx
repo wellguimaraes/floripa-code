@@ -1955,7 +1955,8 @@ const NOOP_TOGGLE_TURN_FOLD = (_runId: RunId) => {};
  * Timeline rows as the chat draws them, laid out in place instead of in the
  * chat's virtualized list: for a short slice, such as the latest turn, shown
  * outside the chat. Rows are compact, a finished turn's work stays folded
- * away, and forking, rollback, revert and citing stay in the chat.
+ * away, and forking, rollback and revert stay in the chat. Message text is
+ * citable where the holder mounts an AssistantSelectionToolbar.
  */
 export function InlineTimelineRows({
   threadRef,

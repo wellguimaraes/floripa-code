@@ -21,6 +21,7 @@ import {
   detectComposerTrigger,
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
+  insertAssistantCitation,
   isCollapsedCursorAdjacentToInlineToken,
   isStandaloneArchiveAgentPrompt,
   parseStandaloneComposerSlashCommand,
@@ -66,6 +67,23 @@ describe("formatAssistantCitationForComposer", () => {
     expect(text).toBe(`${serializeAssistantCitation(boundCitation)} `);
     expect(collectAssistantCitations(text).map((entry) => entry.citation)).toEqual([boundCitation]);
     expect(expandAssistantCitationsForProvider(text)).toMatch(/^\[assistant-quote-1\] \n\n/);
+  });
+});
+
+describe("insertAssistantCitation", () => {
+  const source = serializeAssistantCitation(citation);
+
+  it.each([
+    { prompt: "", cursor: 0, text: `${source} `, before: false, after: true },
+    { prompt: "why", cursor: 3, text: `why ${source} `, before: true, after: true },
+    { prompt: "why this", cursor: 3, text: `why ${source} this`, before: true, after: false },
+    { prompt: "why this", cursor: 4, text: `why ${source} this`, before: false, after: true },
+  ])("spaces the citation at $cursor in $prompt", ({ prompt, cursor, text, before, after }) => {
+    const inserted = insertAssistantCitation(prompt, cursor, citation);
+    expect(inserted.text).toBe(text);
+    expect(inserted.insertedSpaces).toEqual({ before, after });
+    expect(inserted.text.startsWith(source, inserted.citationStart)).toBe(true);
+    expect(inserted.cursor).toBe(inserted.citationStart + source.length + 1);
   });
 });
 

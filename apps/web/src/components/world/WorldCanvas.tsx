@@ -2625,6 +2625,8 @@ const PORTALED_LAYERS = [
   '[data-slot="dialog-backdrop"]',
   // The DOM context menu links and paths open, which appends itself to the body.
   "[data-context-menu]",
+  // The Cite button beside text selected in a bubble.
+  "[data-selection-toolbar]",
   "[data-base-ui-inert]",
 ].join(", ");
 /** How long the manager holds up his megaphone after you send a message. */

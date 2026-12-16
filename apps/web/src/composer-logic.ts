@@ -26,6 +26,31 @@ export function formatAssistantCitationForComposer(citation: AssistantCitation, 
   return `${serializeAssistantCitation(withAssistantCitationComment(citation, comment))} `;
 }
 
+/**
+ * Places a citation at the cursor, spaced from the words around it. `insertedSpaces` says which
+ * of those spaces are new, so cancelling the citation's comment can take them out with it.
+ */
+export function insertAssistantCitation(
+  prompt: string,
+  cursor: number,
+  citation: AssistantCitation,
+) {
+  const before = cursor > 0 && !/\s/.test(prompt[cursor - 1] ?? "");
+  // The citation ends in a space; one already after the cursor takes its place.
+  const after = prompt[cursor] !== " ";
+  const source = formatAssistantCitationForComposer(citation, citation.comment);
+  return {
+    ...replaceTextRange(
+      prompt,
+      cursor,
+      after ? cursor : cursor + 1,
+      before ? ` ${source}` : source,
+    ),
+    citationStart: cursor + (before ? 1 : 0),
+    insertedSpaces: { before, after },
+  };
+}
+
 function composerRequiresModifier(
   sendShortcut: ClientSettings["sendShortcut"] | undefined,
   prompt: string,
