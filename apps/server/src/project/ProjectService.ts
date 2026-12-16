@@ -28,6 +28,7 @@ import {
   type ProjectCommand,
 } from "../orchestration-v2/ProjectCommands.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import type { WorkspaceRepair } from "../orchestration-v2/WorkspaceSessions.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
@@ -119,7 +120,10 @@ export class ProjectService extends Context.Service<
       { readonly project: Project; readonly created: boolean },
       ProjectServiceError
     >;
-    readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
+    readonly update: (
+      input: ProjectUpdateInput,
+      repair?: WorkspaceRepair,
+    ) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly getById: (
       projectId: ProjectId,
@@ -223,13 +227,24 @@ export const make = Effect.gen(function* () {
    * Plan one command against rows read under its locks, then commit its event or
    * its rejection. A reused command id resolves to the receipt it already has.
    */
-  const commit = Effect.fn("ProjectService.commit")(function* (command: ProjectCommand) {
+  const commit = Effect.fn("ProjectService.commit")(function* (
+    command: ProjectCommand,
+    repair?: WorkspaceRepair,
+  ) {
     const { projectId } = command;
     const dispatchError = (cause: unknown) =>
       new ProjectOperationError({ operation: "dispatch-project-command", projectId, cause });
     const workspaceRoot = command.type === "project.delete" ? undefined : command.workspaceRoot;
     const planAndCommit = Effect.gen(function* () {
       const project = Option.getOrUndefined(yield* readRow(projectId, { includeDeleted: true }));
+      if (
+        repair &&
+        (project?.workspaceRoot !== repair.expectedRoot ||
+          project.archivedAt != null ||
+          !workspaceRoot)
+      ) {
+        return yield* dispatchError("The project changed during folder repair.");
+      }
       const workspaceOwner =
         workspaceRoot === undefined
           ? undefined
@@ -255,6 +270,7 @@ export const make = Effect.gen(function* () {
           commandType: command.type,
           acceptedAt: now,
           event: planned.success,
+          ...(repair === undefined ? {} : { repair }),
         });
         return receipt;
       }
@@ -359,7 +375,7 @@ export const make = Effect.gen(function* () {
   );
 
   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
-    function* (input) {
+    function* (input, repair) {
       const existing = yield* readRow(input.projectId);
       if (Option.isNone(existing)) {
         return yield* new ProjectNotFoundError({ projectId: input.projectId });
@@ -372,25 +388,28 @@ export const make = Effect.gen(function* () {
               projectId: input.projectId,
               workspaceRoot: input.workspaceRoot,
             });
-      yield* commit({
-        type: "project.meta.update",
-        commandId: input.commandId,
-        projectId: input.projectId,
-        ...(input.title === undefined ? {} : { title: input.title }),
-        ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
-        ...(input.defaultModelSelection === undefined
-          ? {}
-          : { defaultModelSelection: input.defaultModelSelection }),
-        ...(input.autoPull === undefined ? {} : { autoPull: input.autoPull }),
-        ...(input.projectIcon === undefined ? {} : { projectIcon: input.projectIcon }),
-        ...(input.faviconPath === undefined ? {} : { faviconPath: input.faviconPath }),
-        ...(input.defaultThreadEnvMode === undefined
-          ? {}
-          : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-        ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
-        ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
-        ...(input.archived === undefined ? {} : { archived: input.archived }),
-      });
+      yield* commit(
+        {
+          type: "project.meta.update",
+          commandId: input.commandId,
+          projectId: input.projectId,
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
+          ...(input.defaultModelSelection === undefined
+            ? {}
+            : { defaultModelSelection: input.defaultModelSelection }),
+          ...(input.autoPull === undefined ? {} : { autoPull: input.autoPull }),
+          ...(input.projectIcon === undefined ? {} : { projectIcon: input.projectIcon }),
+          ...(input.faviconPath === undefined ? {} : { faviconPath: input.faviconPath }),
+          ...(input.defaultThreadEnvMode === undefined
+            ? {}
+            : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+          ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+          ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+          ...(input.archived === undefined ? {} : { archived: input.archived }),
+        },
+        repair,
+      );
       if (workspaceRoot !== previousRoot) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
       } else if (input.faviconPath !== undefined || input.projectIcon !== undefined) {
@@ -577,7 +596,7 @@ export const make = Effect.gen(function* () {
         workspacePaths.normalizeWorkspaceRoot(row.workspaceRoot).pipe(
           Effect.as(false),
           // Only a root that is gone counts; one we cannot read for another reason is left alone.
-          Effect.catchTag("WorkspaceRootNotExistsError", () => Effect.succeed(true)),
+          Effect.catchTags({ WorkspaceRootNotExistsError: () => Effect.succeed(true) }),
           Effect.orElseSucceed(() => false),
           Effect.map((isMissing) => (isMissing ? [row.projectId] : [])),
         ),

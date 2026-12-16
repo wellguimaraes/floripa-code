@@ -809,7 +809,7 @@ describe("DesktopBackendManager", () => {
       ),
   );
 
-  it.effect("starts the configured backend and closes the scoped process on stop", () =>
+  it.effect("stops the scoped process with output still pending", () =>
     Effect.scoped(
       Effect.gen(function* () {
         let startCount = 0;
@@ -846,6 +846,7 @@ describe("DesktopBackendManager", () => {
               yield* Scope.addFinalizer(scope, close);
 
               return makeProcess({
+                stdout: Stream.never,
                 exitCode: Deferred.await(closed).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
                 kill: () => close,
               });
@@ -1056,69 +1057,55 @@ describe("DesktopBackendManager", () => {
     ),
   );
 
-  it.effect("keeps a timed-out run active until its process exits", () =>
+  it.effect("the quit stop keeps waiting for a backend that outlasts its deadline", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const starts = yield* Queue.unbounded<number>();
+        const spawned = yield* Deferred.make<void>();
         const teardownStarted = yield* Deferred.make<void>();
-        const finishTeardown = yield* Deferred.make<void>();
-        let startCount = 0;
-
-        const layerSpawner = Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() =>
-            Effect.gen(function* () {
-              const scope = yield* Scope.Scope;
-              const closed = yield* Deferred.make<void>();
-              startCount += 1;
-              yield* Queue.offer(starts, startCount);
-              if (startCount === 1) {
+        const teardownFinished = yield* Deferred.make<void>();
+        const instance = yield* makeTestInstance({
+          spawnerLayer: Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() =>
+              Effect.gen(function* () {
+                const scope = yield* Scope.Scope;
+                yield* Deferred.succeed(spawned, undefined);
                 yield* Scope.addFinalizer(
                   scope,
                   Deferred.succeed(teardownStarted, undefined).pipe(
-                    Effect.andThen(Deferred.await(finishTeardown)),
-                    Effect.andThen(Deferred.succeed(closed, undefined)),
+                    Effect.andThen(Effect.sleep(Duration.seconds(10))),
+                    Effect.andThen(Deferred.succeed(teardownFinished, undefined)),
                     Effect.asVoid,
                   ),
                 );
-              } else {
-                yield* Scope.addFinalizer(
-                  scope,
-                  Deferred.succeed(closed, undefined).pipe(Effect.asVoid),
-                );
-              }
-              return makeProcess({
-                exitCode: Deferred.await(closed).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
-              });
-            }),
+                return makeProcess({
+                  exitCode: Deferred.await(teardownFinished).pipe(
+                    Effect.as(ChildProcessSpawner.ExitCode(0)),
+                  ),
+                });
+              }),
+            ),
           ),
-        );
-
-        const instance = yield* makeTestInstance({
-          spawnerLayer: layerSpawner,
           httpClientLayer: layerHttpClient(() => Effect.never),
         });
-
         yield* instance.start;
-        assert.equal(yield* Queue.take(starts), 1);
+        yield* Deferred.await(spawned);
 
-        const stopFiber = yield* instance
-          .stop({ timeout: Duration.millis(100) })
-          .pipe(Effect.forkChild);
-        yield* Deferred.await(teardownStarted).pipe(Effect.timeout("1 second"));
-        yield* instance.start;
-        yield* TestClock.adjust(Duration.millis(100));
-        yield* Fiber.join(stopFiber).pipe(Effect.timeout("1 second"));
+        // App quit and the updater stop every backend with this deadline.
+        const quitDone = yield* Deferred.make<void>();
+        const quitFiber = yield* instance
+          .stop({ timeout: DesktopBackendManager.BACKEND_QUIT_STOP_TIMEOUT })
+          .pipe(Effect.andThen(Deferred.succeed(quitDone, undefined)), Effect.forkChild);
 
-        assert.equal(startCount, 1);
-        const timedOut = yield* instance.snapshot;
-        assert.equal(timedOut.desiredRunning, true);
-        assert.deepEqual(timedOut.activePid, Option.some(123));
+        yield* Deferred.await(teardownStarted);
+        // Past the quit deadline, quit must still wait for the backend to exit.
+        yield* TestClock.adjust(Duration.seconds(9));
+        assert.isFalse(yield* Deferred.isDone(quitDone));
 
-        yield* Deferred.succeed(finishTeardown, undefined);
-        yield* TestClock.adjust(Duration.millis(500));
-
-        assert.equal(yield* Queue.take(starts).pipe(Effect.timeout("1 second")), 2);
+        yield* TestClock.adjust(Duration.seconds(1));
+        yield* Fiber.join(quitFiber);
+        assert.isTrue(yield* Deferred.isDone(teardownFinished));
+        assert.isTrue(Option.isNone((yield* instance.snapshot).activePid));
       }).pipe(Effect.provide(TestClock.layer())),
     ),
   );
@@ -1506,7 +1493,7 @@ describe("DesktopBackendManager", () => {
     ),
   );
 
-  it.effect("stopAllPoolInstances bounds the quit finalizer when backends hang", () =>
+  it.effect("stopAllPoolInstances waits for backends that are slow to tear down", () =>
     Effect.scoped(
       Effect.gen(function* () {
         // Each backend's process-scope finalizer reports when it starts and
@@ -1524,15 +1511,21 @@ describe("DesktopBackendManager", () => {
               ChildProcessSpawner.make(() =>
                 Effect.gen(function* () {
                   const scope = yield* Scope.Scope;
+                  const exited = yield* Deferred.make<void>();
                   yield* Scope.addFinalizer(
                     scope,
                     Queue.offer(teardownStarted, name).pipe(
                       Effect.andThen(Deferred.await(allowTeardown)),
                       Effect.andThen(Queue.offer(teardownFinished, name)),
+                      Effect.andThen(Deferred.succeed(exited, undefined)),
                       Effect.asVoid,
                     ),
                   );
-                  return makeProcess({ exitCode: Effect.never });
+                  return makeProcess({
+                    exitCode: Deferred.await(exited).pipe(
+                      Effect.as(ChildProcessSpawner.ExitCode(0)),
+                    ),
+                  });
                 }),
               ),
             ),
@@ -1563,15 +1556,14 @@ describe("DesktopBackendManager", () => {
         const started = yield* Queue.takeN(teardownStarted, 2);
         assert.deepEqual(started.toSorted(), ["instance1", "instance2"]);
 
-        // Both backends are now hung in teardown. Advancing past the 5s
-        // budget must let the quit finalizer return without them.
-        yield* TestClock.adjust(Duration.seconds(5));
-        yield* Fiber.join(quitFiber);
+        // Both backends are now slow in teardown. Passing the quit deadline
+        // must not let quit return and orphan them.
+        yield* TestClock.adjust(DesktopBackendManager.BACKEND_QUIT_STOP_TIMEOUT);
+        assert.isUndefined(quitFiber.pollUnsafe());
         assert.equal(yield* Queue.size(teardownFinished), 0);
 
-        // The timed-out closes keep running in the background and finish
-        // once the backends unblock.
         yield* Deferred.succeed(allowTeardown, undefined);
+        yield* Fiber.join(quitFiber);
         const finished = yield* Queue.takeN(teardownFinished, 2);
         assert.deepEqual(finished.toSorted(), ["instance1", "instance2"]);
       }).pipe(Effect.provide(TestClock.layer())),

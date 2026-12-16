@@ -29,3 +29,57 @@ index f5b14ef..cccf0a4 100644
    }).pipe(Option.isSome(hooks) ? Effect.ensuring(hooks.value.onDisconnect) : identity, Effect.tapCause(cause => {
      const error = Cause.findError(cause);
      const hasError = Result.isSuccess(error);
+diff --git a/dist/sql/SqlClient.js b/dist/sql/SqlClient.js
+--- a/dist/sql/SqlClient.js
++++ b/dist/sql/SqlClient.js
+@@ -151,6 +151,9 @@
+     onCommitFailure: conn => Effect.tapCause(rollback(conn), cause => Effect.sync(() => poison(cause)))
+   };
+ };
++// The transaction context extends the fiber's own, so merging the two would only copy every
++// service twice per transaction and savepoint.
++const provideTransactionContext = (effect, services, context) => Effect.updateContext(effect, current => current === services ? context : Context.merge(current, context));
+ const isNoTransactionError = error => {
+   const cause = error.reason.cause;
+   const message = typeof cause === "string" ? cause : hasProperty(cause, "message") && typeof cause.message === "string" ? cause.message : "";
+@@ -179,7 +182,7 @@
+     const connOption = Context.getOption(services, options.transactionService);
+     const conn = connOption._tag === "Some" ? Effect.succeed([undefined, connOption.value[0]]) : options.acquireConnection;
+     const id = connOption._tag === "Some" ? connOption.value[1] + 1 : 0;
+-    const transaction = Effect.flatMap(conn, ([scope, conn]) => (id === 0 ? options.begin(conn) : options.savepoint(conn, id)).pipe(Effect.flatMap(() => Effect.onExitPrimitive(Effect.provideContext(restore(effect), services.pipe(Context.add(options.transactionService, [conn, id]), Context.add(transactionSemaphore, Semaphore.makeUnsafe(1)), Context.add(Tracer.ParentSpan, span))), exit => {
++    const transaction = Effect.flatMap(conn, ([scope, conn]) => (id === 0 ? options.begin(conn) : options.savepoint(conn, id)).pipe(Effect.flatMap(() => Effect.onExitPrimitive(provideTransactionContext(restore(effect), services, services.pipe(Context.add(options.transactionService, [conn, id]), Context.add(transactionSemaphore, Semaphore.makeUnsafe(1)), Context.add(Tracer.ParentSpan, span))), exit => {
+       let effect;
+       if (Exit.isSuccess(exit)) {
+         if (id === 0) {
+diff --git a/src/sql/SqlClient.ts b/src/sql/SqlClient.ts
+--- a/src/sql/SqlClient.ts
++++ b/src/sql/SqlClient.ts
+@@ -348,6 +348,17 @@
+     onCommitFailure: (conn) => Effect.tapCause(rollback(conn as C), (cause) => Effect.sync(() => poison(cause)))
+   }
+ }
++
++// The transaction context extends the fiber's own, so merging the two would only copy every
++// service twice per transaction and savepoint.
++const provideTransactionContext = <A, E, R, XR>(
++  effect: Effect.Effect<A, E, R>,
++  services: Context.Context<never>,
++  context: Context.Context<XR>
++): Effect.Effect<A, E, Exclude<R, XR>> =>
++  Effect.updateContext(effect, (current: Context.Context<Exclude<R, XR>>) =>
++    (current === services ? context : Context.merge(current, context)) as Context.Context<R>
++  )
+ 
+ const isNoTransactionError = (error: SqlError): boolean => {
+   const cause = error.reason.cause
+@@ -415,8 +426,9 @@
+                 (id === 0 ? options.begin(conn) : options.savepoint(conn, id)).pipe(
+                   Effect.flatMap(() =>
+                     Effect.onExitPrimitive(
+-                      Effect.provideContext(
++                      provideTransactionContext(
+                         restore(effect),
++                        services,
+                         services.pipe(
+                           Context.add(options.transactionService, [conn, id]),
+                           Context.add(transactionSemaphore, Semaphore.makeUnsafe(1)),

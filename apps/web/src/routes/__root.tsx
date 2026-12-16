@@ -19,6 +19,7 @@ import { resolveServerBackedAppDisplayName } from "../branding.logic";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { RestartContinuationPrompt } from "../components/RestartContinuationPrompt";
 import { KeybindingsConfigWarning } from "../components/KeybindingsConfigWarning";
@@ -240,6 +241,7 @@ function RootRouteView() {
           <ReopenClosedViewShortcut />
           <ConfirmDialogHost />
           <CustomSnoozeDialogHost />
+          <ThreadWorkspaceDialogHost />
           <RestartContinuationPrompt />
           <SlowRpcRequestToastCoordinator />
           <PermissionUpdateNotice />

@@ -182,6 +182,16 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    // Points an idle thread at another project, a fresh No project folder or a folder of its own.
+    moveThreadWorkspace: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:threads:move-workspace",
+      tag: WS_METHODS.threadsMoveWorkspace,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
+      },
+    }),
     writeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:write-file",
       tag: WS_METHODS.projectsWriteFile,

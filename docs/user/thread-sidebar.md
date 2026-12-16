@@ -39,6 +39,19 @@ moves and the agent keeps working in the same place. Other threads in that folde
 move with it. Rename the project in its settings, and use **Initialize Git** to
 get branch and diff controls.
 
+### Move a thread to another project
+
+Pick **Move to project…** from an idle thread's menu or the command palette. The
+thread keeps its conversation. Its next message runs in the destination project's
+folder; files stay where they were. A thread that is working must finish or stop
+first.
+
+If a turn fails because the thread's folder is gone, sending pauses and a notice
+appears above the composer. If you restore the folder yourself, pick **Check
+again**. Otherwise pick **Change project folder** (or **Choose folder**, for a
+thread in a worktree) and enter the folder's new path, or pick **Continue without
+project** to move only this thread to an empty folder managed by Floripa Code.
+
 ### Start in the background
 
 In a desktop browser or the desktop app, press `Cmd+Enter` on macOS or `Ctrl+Enter`
@@ -156,7 +169,11 @@ and prevents automatic settlement until new activity resumes the usual rules.
 Manually settling an idle thread dismisses unanswered async questions without
 sending an answer or restarting the agent. Settling also closes the thread's
 terminals that wait at an idle prompt, and keeps their output. A terminal that
-runs a command, such as a dev server, stays open.
+runs a command, such as a dev server, stays open unless its action has **Stop this action
+when the thread settles** turned on in Settings > Projects > Actions, or
+`"stopOnSettle": true` in `t3.json`. Start the command through that action so Floripa Code
+can stop its terminal and child processes. Commands an agent starts with its own shell
+tools are not stopped.
 
 To reclaim disk space from settled work, turn on **Run in the thread's worktree when the
 thread settles** for one of the project's actions, or set `"runOnSettle": true` on a
@@ -220,7 +237,9 @@ you last picked for a query ranks higher when you type that query again.
 Threads whose messages contain all your words (yours and final agent
 responses) appear below, under **In messages**, and open at the matching
 message. Message search needs at least one word of three or more letters, or two
-for Chinese, Japanese, and Korean. Typing in the palette also searches the
+for Chinese, Japanese, and Korean. Put a search in double quotes, such as
+`"missing position files"`, to find only titles and messages that hold those
+words together, exactly as typed. Typing in the palette also searches the
 options inside its submenus.
 
 Use **Settings → Keybindings** to find or customize shortcuts for searching files
@@ -292,4 +311,6 @@ selected, the options apply to every connected environment.
 Choose **Snooze → Custom…** from a thread's menu to pick a date and time in your
 local time zone, or a duration in minutes, hours, or days. Durations start when
 you confirm; one day means 24 hours. On web and desktop, you can also snooze
-several selected threads together. Choose **Wake thread** to bring a thread back early.
+several selected threads together. **Snooze → Indefinitely** keeps a thread snoozed
+until you wake it; approvals, questions, errors, and new messages still wake it early.
+Choose **Wake thread** to bring a thread back early.

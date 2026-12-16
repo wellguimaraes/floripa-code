@@ -6,6 +6,8 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
+  ContextHandoffId,
+  ContextTransferId,
   MessageId,
   type ModelSelection,
   type OrchestrationV2ProviderThread,
@@ -390,6 +392,89 @@ const liveThreadCheckoutsSkipArchivedAndDeleted = Effect.gen(function* () {
   ]);
 });
 
+const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const now = yield* DateTime.now;
+  const threadId = yield* addRolledBackRecoveryCandidate("settled-leaf-nodes");
+  const settledRun = (yield* store.getThreadProjection(threadId)).runs[0]!;
+  const activeRun = {
+    ...settledRun,
+    id: RunId.make("run:settled-leaf-nodes:active"),
+    ordinal: 2,
+    userMessageId: MessageId.make("message:settled-leaf-nodes:active"),
+    rootNodeId: NodeId.make("node:settled-leaf-nodes:active-root"),
+    status: "running" as const,
+    completedAt: null,
+  };
+  yield* store.apply({
+    id: EventId.make("event:settled-leaf-nodes:active-run"),
+    type: "run.created",
+    threadId,
+    runId: activeRun.id,
+    nodeId: activeRun.rootNodeId,
+    driver,
+    providerInstanceId,
+    occurredAt: now,
+    payload: activeRun,
+  });
+  const nodes = [
+    ["settled-root", settledRun, "root_turn", "completed"],
+    ["settled-tool", settledRun, "tool_call", "completed"],
+    ["settled-message", settledRun, "assistant_message", "failed"],
+    ["settled-reasoning", settledRun, "reasoning", "cancelled"],
+    ["settled-subagent", settledRun, "subagent", "completed"],
+    ["settled-run-live-tool", settledRun, "tool_call", "running"],
+    ["active-run-done-tool", activeRun, "tool_call", "completed"],
+  ] as const;
+  for (const [name, run, kind, status] of nodes) {
+    const id = NodeId.make(`node:settled-leaf-nodes:${name}`);
+    yield* store.apply({
+      id: EventId.make(`event:settled-leaf-nodes:${name}`),
+      type: "node.updated",
+      threadId,
+      runId: run.id,
+      nodeId: id,
+      driver,
+      occurredAt: now,
+      payload: {
+        id,
+        threadId,
+        runId: run.id,
+        rootNodeId: kind === "root_turn" ? id : run.rootNodeId!,
+        parentNodeId: kind === "root_turn" ? null : run.rootNodeId,
+        kind,
+        status,
+        countsForRun: kind === "root_turn",
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: now,
+        completedAt: status === "running" ? null : now,
+      },
+    });
+  }
+  const nodeNames = (records: { readonly nodes: ReadonlyArray<{ readonly id: string }> }) =>
+    records.nodes
+      .map((node) => node.id.replace("node:settled-leaf-nodes:", ""))
+      .filter((name) => nodes.some(([candidate]) => candidate === name))
+      .toSorted();
+
+  assert.deepEqual(
+    nodeNames(yield* store.getThreadRecords(threadId, ["nodes"], { omitSettledLeafNodes: true })),
+    ["active-run-done-tool", "settled-root", "settled-run-live-tool", "settled-subagent"],
+  );
+  assert.deepEqual(
+    nodeNames(yield* store.getThreadRecords(threadId, ["nodes"])),
+    nodes.map(([name]) => name).toSorted(),
+  );
+});
+
+it.effect("memory command reads skip finished leaf nodes of finished runs", () =>
+  commandReadsSkipSettledLeafNodes.pipe(Effect.provide(ProjectionStore.layerMemory)),
+);
+
 it.effect("memory projection lists the checkouts of live threads", () =>
   liveThreadCheckoutsSkipArchivedAndDeleted.pipe(Effect.provide(ProjectionStore.layerMemory)),
 );
@@ -569,6 +654,557 @@ it.effect("memory shell snapshots scope to one project", () =>
 
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
   it.effect("lists the checkouts of live threads", () => liveThreadCheckoutsSkipArchivedAndDeleted);
+  it.effect("command reads skip finished leaf nodes of finished runs", () =>
+    Effect.gen(function* () {
+      yield* commandReadsSkipSettledLeafNodes;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const { statements, tracer } = traceSqlStatements();
+      yield* store
+        .getThreadRecords(
+          ThreadId.make("thread:settled-leaf-nodes:rolled-back"),
+          ["nodes", "contextTransfers"],
+          { omitSettledLeafNodes: true, contextTransferStatuses: ["pending"] },
+        )
+        .pipe(Effect.withTracer(tracer));
+      const planOf = (table: string) =>
+        Effect.gen(function* () {
+          const statement = statements.find((candidate) =>
+            candidate.includes(`FROM orchestration_v2_projection_${table}`),
+          );
+          assert.isDefined(statement);
+          return (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${statement}`))
+            .map((row) => row.detail)
+            .join("\n");
+        });
+      // The kept nodes are sought through the settled-leaf index, not by fetching every leaf.
+      const nodePlan = yield* planOf("nodes");
+      assert.include(nodePlan, "orchestration_v2_projection_nodes_settled_leaf_idx");
+      assert.notMatch(nodePlan, /SCAN orchestration_v2_projection_nodes\b/);
+      // Each side of the pending-transfer read seeks its (thread, status) index.
+      const transferPlan = yield* planOf("context_transfers");
+      assert.include(
+        transferPlan,
+        "orchestration_v2_projection_context_transfers_source_thread_status_idx (source_thread_id=? AND status=?)",
+      );
+      assert.include(
+        transferPlan,
+        "orchestration_v2_projection_context_transfers_target_thread_idx (target_thread_id=? AND status=?)",
+      );
+    }),
+  );
+  it.effect("message ordinals come from loaded items or the message-ordinal index", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threadId = yield* addRolledBackRecoveryCandidate("message-ordinals");
+      const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+      // The assistant reply is stored before the second prompt, but its item orders after it.
+      const conversation = [
+        ["user", "first", 10],
+        ["assistant", "reply", 12],
+        ["user", "second", 11],
+      ] as const;
+      for (const [role, name, ordinal] of conversation) {
+        const messageId = MessageId.make(`message:message-ordinals:${name}`);
+        yield* store.apply({
+          id: EventId.make(`event:message-ordinals:${name}:message`),
+          type: "message.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            createdBy: role === "user" ? "user" : "agent",
+            creationSource: role === "user" ? "web" : "provider",
+            id: messageId,
+            threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            role,
+            text: name,
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        } as never);
+        yield* store.apply({
+          id: EventId.make(`event:message-ordinals:${name}:item`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`item:message-ordinals:${name}`),
+            threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            ...(role === "user"
+              ? {
+                  type: "user_message",
+                  createdBy: "user",
+                  creationSource: "web",
+                  messageId,
+                  inputIntent: "turn_start",
+                  text: name,
+                  attachments: [],
+                }
+              : { type: "assistant_message", messageId, text: name, streaming: false }),
+          },
+        } as never);
+      }
+      const readTrace = (
+        filter: ProjectionStore.ProjectionRecordFilter,
+        fields: ReadonlyArray<"messages" | "turnItems">,
+      ) =>
+        Effect.gen(function* () {
+          const { statements, tracer } = traceSqlStatements();
+          const records = yield* store
+            .getThreadRecords(threadId, fields, filter)
+            .pipe(Effect.withTracer(tracer));
+          return {
+            order: records.messages.map((message) => message.text),
+            lookup: statements.find((statement) => statement.includes("MIN(ordinal)")),
+          };
+        });
+
+      // With every user item loaded, the items give the order and the lookup does not run.
+      const commandRead = yield* readTrace(
+        { messageRoles: ["user"], turnItemTypes: ["user_message"] },
+        ["messages", "turnItems"],
+      );
+      assert.deepEqual(commandRead.order, ["first", "second"]);
+      assert.isUndefined(commandRead.lookup);
+
+      // Without items, the lookup seeks the message-ordinal index and sorts nothing.
+      for (const [filter, order] of [
+        [{}, ["first", "second", "reply"]],
+        [{ messageRoles: ["user"] }, ["first", "second"]],
+      ] as const) {
+        const read = yield* readTrace(filter, ["messages"]);
+        assert.deepEqual(read.order, [...order]);
+        assert.isDefined(read.lookup);
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${read.lookup}`,
+        )).map((row) => row.detail);
+        assert.isTrue(
+          plan.some((detail) =>
+            detail.includes("orchestration_v2_projection_turn_items_message_ordinal_idx"),
+          ),
+          plan.join("\n"),
+        );
+        assert.isFalse(
+          plan.some((detail) => detail.includes("TEMP B-TREE")),
+          plan.join("\n"),
+        );
+      }
+    }),
+  );
+  it.effect(
+    "a turn start reads a long thread's deferred commands, routable tasks and fork by index",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const threadId = yield* addRolledBackRecoveryCandidate("turn-start-commands");
+        const runId = RunId.make("run:turn-start-commands:rolled-back");
+        const created = yield* DateTime.now;
+        const nowIso = DateTime.formatIso(created);
+        const message = (id: string, role: "user" | "assistant", text: string, minutes: number) =>
+          store.apply({
+            id: EventId.make(`event:${id}`),
+            type: "message.updated",
+            threadId,
+            occurredAt: created,
+            payload: {
+              id: MessageId.make(id),
+              threadId,
+              runId: null,
+              nodeId: null,
+              role,
+              text,
+              attachments: [],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: DateTime.add(created, { minutes }),
+              updatedAt: DateTime.add(created, { minutes }),
+            },
+          });
+        yield* message("message:turn-start-commands:rolled-back", "user", "Own prompt", 5);
+        yield* message("message:turn-start-commands:compact", "user", "\u00a0 /Compact\n", 1);
+        yield* message("message:turn-start-commands:plain", "user", "Plain prompt", 3);
+        yield* message("message:turn-start-commands:later", "user", "/compact later", 4);
+        yield* message("message:turn-start-commands:assistant", "assistant", "/compact", 6);
+
+        const otherThreadId = ThreadId.make("thread:other");
+        const transfer = (id: string, type: "fork" | "merge_back") =>
+          store.apply({
+            id: EventId.make(`event:${id}`),
+            type: "context-transfer.created",
+            threadId,
+            occurredAt: created,
+            payload: {
+              id: ContextTransferId.make(id),
+              type,
+              sourceThreadId: otherThreadId,
+              targetThreadId: threadId,
+              sourcePoint: { threadId: otherThreadId },
+              basePoint: null,
+              sourceProviderInstanceId: providerInstanceId,
+              targetProviderInstanceId: providerInstanceId,
+              targetRunId: null,
+              status: "pending",
+              resolution: null,
+              createdBy: "user",
+              error: null,
+              createdAt: created,
+              updatedAt: created,
+              consumedAt: null,
+            },
+          } as never);
+        yield* transfer("transfer:turn-start-commands:fork", "fork");
+        yield* transfer("transfer:turn-start-commands:referenced", "merge_back");
+        yield* store.apply({
+          id: EventId.make("event:turn-start-commands:handoff"),
+          type: "context-handoff.updated",
+          threadId,
+          occurredAt: created,
+          payload: {
+            id: ContextHandoffId.make("handoff:turn-start-commands"),
+            transferId: ContextTransferId.make("transfer:turn-start-commands:referenced"),
+            threadId,
+            targetRunId: runId,
+            fromProviderThreadIds: [],
+            toProviderThreadId: ProviderThreadId.make("provider-thread:turn-start-commands"),
+            coveredRunOrdinals: { from: 1, to: 1 },
+            strategy: "full_thread_summary",
+            status: "ready",
+            summaryMessageId: null,
+            summaryText: "Summary",
+            createdByProviderInstanceId: providerInstanceId,
+            createdAt: created,
+            updatedAt: created,
+          },
+        } as never);
+        const nativeId = NodeId.make("subagent:turn-start-commands:native");
+        yield* store.apply({
+          id: EventId.make("event:turn-start-commands:native"),
+          type: "subagent.updated",
+          threadId,
+          runId,
+          nodeId: nativeId,
+          driver,
+          providerInstanceId,
+          occurredAt: created,
+          payload: {
+            id: nativeId,
+            threadId,
+            runId,
+            parentNodeId: NodeId.make("node:turn-start-commands:rolled-back"),
+            status: "completed",
+            startedAt: created,
+            completedAt: created,
+            origin: "provider_native",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: null,
+            prompt: "Do the work",
+            title: "native",
+            model: null,
+            completionDelivery: { state: "delivered", observedByRunId: null },
+            result: null,
+            updatedAt: created,
+          },
+        } as never);
+        // Payloads that do not decode: a read of these rows would fail the whole context.
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_subagents (
+          subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
+          payload_json
+        ) VALUES
+          ('subagent:turn-start-commands:delegated', ${threadId}, NULL, 'node', 'codex',
+           'app_owned', 'completed', ${nowIso}, '{}'),
+          ('subagent:turn-start-commands:running', ${threadId}, NULL, 'node', 'codex',
+           'provider_native', 'running', ${nowIso}, '{}')
+      `;
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_context_transfers (
+          context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at,
+          payload_json
+        ) VALUES
+          ('transfer:turn-start-commands:result', 'thread:other', ${threadId},
+           'subagent_result', 'consumed', ${nowIso}, '{}'),
+          ('transfer:turn-start-commands:other-fork', ${threadId}, 'thread:other',
+           'fork', 'pending', ${nowIso}, '{}')
+      `;
+
+        const { statements, tracer } = traceSqlStatements();
+        const context = yield* store
+          .getTurnStartContext(threadId, runId)
+          .pipe(Effect.withTracer(tracer));
+        assert.deepEqual(
+          context.messages.map((item) => item.id),
+          ["message:turn-start-commands:compact", "message:turn-start-commands:rolled-back"],
+        );
+        assert.deepEqual(
+          context.subagents.map((task) => task.id),
+          [nativeId],
+        );
+        assert.deepEqual(
+          context.contextTransfers.map((item) => item.id),
+          ["transfer:turn-start-commands:fork", "transfer:turn-start-commands:referenced"],
+        );
+
+        for (const [table, index] of [
+          ["messages", "orchestration_v2_projection_messages_deferred_command_idx"],
+          ["subagents", "orchestration_v2_projection_subagents_routable_idx"],
+          ["context_transfers", "orchestration_v2_projection_context_transfers_fork_idx"],
+        ] as const) {
+          const statement = statements.find((query) =>
+            query.includes(`FROM orchestration_v2_projection_${table}`),
+          )!;
+          const params = Array.from({ length: statement.split("?").length - 1 }, () => threadId);
+          const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+            `EXPLAIN QUERY PLAN ${statement}`,
+            params,
+          )).map((row) => row.detail);
+          assert.isTrue(
+            plan.some((detail) => detail.includes(index)),
+            `${table}\n${plan.join("\n")}`,
+          );
+        }
+      }),
+  );
+  it.effect("run status and subagent id reads touch only the rows they name", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const threadId = yield* addRolledBackRecoveryCandidate("id-reads");
+      const rolledBack = (yield* store.getThreadProjection(threadId)).runs[0]!;
+      const live = {
+        ...rolledBack,
+        id: RunId.make("run:id-reads:live"),
+        ordinal: 2,
+        userMessageId: MessageId.make("message:id-reads:live"),
+        rootNodeId: NodeId.make("node:id-reads:live"),
+        status: "running" as const,
+        completedAt: null,
+      };
+      yield* store.apply({
+        id: EventId.make("event:id-reads:live"),
+        type: "run.created",
+        threadId,
+        runId: live.id,
+        nodeId: live.rootNodeId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: live,
+      });
+      const taskId = NodeId.make("subagent:id-reads:task");
+      yield* store.apply({
+        id: EventId.make("event:id-reads:task"),
+        type: "subagent.updated",
+        threadId,
+        runId: live.id,
+        nodeId: taskId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: taskId,
+          threadId,
+          runId: live.id,
+          parentNodeId: live.rootNodeId,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+          origin: "app_owned",
+          createdBy: "agent",
+          driver,
+          providerInstanceId,
+          providerThreadId: null,
+          childThreadId: null,
+          nativeTaskRef: null,
+          prompt: "Do the work",
+          title: "task",
+          model: null,
+          result: null,
+          updatedAt: now,
+        },
+      } as never);
+      // Payloads that do not decode: a read of these rows would fail the whole call.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_subagents (
+          subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
+          payload_json
+        ) VALUES
+          ('subagent:id-reads:other-1', ${threadId}, NULL, 'node', 'codex', 'app_owned', 'completed', ${nowIso}, '{}'),
+          ('subagent:id-reads:other-2', ${threadId}, NULL, 'node', 'codex', 'app_owned', 'completed', ${nowIso}, '{}')
+      `;
+
+      const { statements, tracer } = traceSqlStatements();
+      const active = yield* store
+        .getThreadRecords(threadId, ["runs"], { runStatuses: ["running", "waiting"] })
+        .pipe(Effect.withTracer(tracer));
+      assert.deepEqual(
+        active.runs.map((run) => run.id),
+        [live.id],
+      );
+      const tasks = yield* store
+        .getThreadRecords(threadId, ["subagents"], { subagentIds: [taskId] })
+        .pipe(Effect.withTracer(tracer));
+      assert.deepEqual(
+        tasks.subagents.map((task) => task.id),
+        [taskId],
+      );
+      const runTasks = yield* store.getThreadRecords(threadId, ["subagents"], {
+        subagentRunIds: [live.id],
+      });
+      assert.deepEqual(
+        runTasks.subagents.map((task) => task.id),
+        [taskId],
+      );
+
+      const planOf = (table: string) =>
+        Effect.gen(function* () {
+          const statement = statements.find((candidate) =>
+            candidate.includes(`FROM orchestration_v2_projection_${table}`),
+          );
+          assert.isDefined(statement);
+          return (yield* sql.unsafe<{ readonly detail: string }>(
+            `EXPLAIN QUERY PLAN ${statement}`,
+            Array.from({ length: statement!.split("?").length - 1 }, () => threadId),
+          ))
+            .map((row) => row.detail)
+            .join("\n");
+        });
+      assert.include(yield* planOf("runs"), "orchestration_v2_projection_runs_thread_status_idx");
+      // Named ids are found by primary key, not by walking the thread's tasks.
+      const taskPlan = yield* planOf("subagents");
+      assert.include(taskPlan, "sqlite_autoindex_orchestration_v2_projection_subagents");
+      assert.notInclude(taskPlan, "orchestration_v2_projection_subagents_thread_idx");
+    }),
+  );
+  it.effect("shell thread rows read runs and item counts through indexes and counters", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = yield* addRolledBackRecoveryCandidate("shell-plan");
+      const { statements, tracer } = traceSqlStatements();
+      const snapshot = yield* store.getShellSnapshot().pipe(Effect.withTracer(tracer));
+      assert.isTrue(snapshot.threads.some((thread) => thread.id === threadId));
+      const rowsQuery = statements.find((statement) =>
+        statement.includes("AS terminal_failure_payload_json"),
+      );
+      assert.isDefined(rowsQuery);
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${rowsQuery}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(plan, "orchestration_v2_projection_runs_last_executed_idx");
+      assert.include(plan, "orchestration_v2_projection_runs_thread_status_idx");
+      // Item counts come from the counter table, never from a walk over the thread's items.
+      assert.notMatch(plan, /orchestration_v2_projection_turn_items\b[^_]*(?:COVERING INDEX|SCAN)/);
+      assert.include(plan, "SEARCH totals USING PRIMARY KEY (thread_id=?)");
+      assert.include(plan, "orchestration_v2_projection_runs_hidden_items_idx");
+    }),
+  );
+  it.effect("status and run filtered turn-item reads seek an index, not the whole thread", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threadId = yield* addRolledBackRecoveryCandidate("filtered-items");
+      const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+      const runItem = TurnItemId.make("item:filtered-items:rolled-back");
+      const runlessItem = TurnItemId.make("item:filtered-items:runless");
+      yield* store.apply({
+        id: EventId.make("event:filtered-items:runless"),
+        type: "turn-item.updated",
+        threadId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: runlessItem,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "completed",
+          title: "run-less note",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "command_execution",
+          input: "true",
+        },
+      });
+      const cases = [
+        [{ turnItemStatuses: ["running"] }, [runItem], "turn_items_thread_type_idx"],
+        [
+          { turnItemRunId: run.id },
+          [runItem],
+          "turn_items_thread_run_idx (thread_id=? AND run_id=?)",
+        ],
+        [
+          { turnItemRunIds: [run.id] },
+          [runItem],
+          "turn_items_thread_run_idx (thread_id=? AND run_id=?)",
+        ],
+        [
+          { turnItemRunIds: [null] },
+          [runlessItem],
+          "turn_items_thread_run_idx (thread_id=? AND run_id=?)",
+        ],
+        [
+          { turnItemRunIds: [run.id, null] },
+          [runItem, runlessItem],
+          "turn_items_thread_run_idx (thread_id=? AND run_id=?)",
+        ],
+      ] as const;
+      for (const [filter, expectedIds, seek] of cases) {
+        const { statements, tracer } = traceSqlStatements();
+        const records = yield* store
+          .getThreadRecords(threadId, ["turnItems"], filter)
+          .pipe(Effect.withTracer(tracer));
+        assert.deepEqual(
+          records.turnItems.map((item) => item.id),
+          [...expectedIds],
+        );
+        const statement = statements.find((candidate) =>
+          candidate.includes("FROM orchestration_v2_projection_turn_items"),
+        );
+        assert.isDefined(statement);
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${statement}`,
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(plan, seek);
+      }
+    }),
+  );
   it.effect(
     "keeps restart-cancelled work through a stale run.updated",
     () => restartCancelledWorkSurvivesStaleRunUpdate,
@@ -2875,21 +3511,32 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const [originalRow] = yield* sql<{
         payload_json: string;
       }>`SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
-      for (const [field, value] of [
-        ["archivedAt", DateTime.formatIso(now)],
-        ["settledOverride", "settled"],
-      ]) {
-        yield* sql`UPDATE orchestration_v2_projection_threads
-          SET payload_json = json_set(payload_json, ${`$.${field}`}, ${value})
-          WHERE thread_id = ${threadId}`;
-        assert.isUndefined(
-          (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).find(
+      const limitThread = (yield* store.getThreadProjection(threadId)).thread;
+      for (const archivedAt of [now, null]) {
+        yield* store.apply({
+          id: EventId.make(`event:limit-shell:archived:${archivedAt !== null}`),
+          type: archivedAt === null ? "thread.unarchived" : "thread.archived",
+          threadId,
+          occurredAt: now,
+          payload: { ...limitThread, archivedAt },
+        });
+        assert.strictEqual(
+          (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).some(
             (row) => row.id === threadId,
           ),
+          archivedAt === null,
         );
-        yield* sql`UPDATE orchestration_v2_projection_threads
-          SET payload_json = ${originalRow!.payload_json} WHERE thread_id = ${threadId}`;
       }
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.settledOverride', 'settled')
+        WHERE thread_id = ${threadId}`;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).find(
+          (row) => row.id === threadId,
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = ${originalRow!.payload_json} WHERE thread_id = ${threadId}`;
       yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${DateTime.formatIso(now)} WHERE thread_id = ${threadId}`;
       assert.isUndefined(
         (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).find(

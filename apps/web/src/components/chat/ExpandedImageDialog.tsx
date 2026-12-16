@@ -1,13 +1,13 @@
 import {
   memo,
-  useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type ReactNode,
   type KeyboardEvent,
 } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, PencilIcon, XIcon } from "lucide-react";
 import { Image as ImageGlyph, Text as TextGlyph } from "lucide";
 import { Button } from "../ui/button";
 import { MorphIcon } from "~/components/MorphIcon";
@@ -21,11 +21,17 @@ import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import {
   SnapShotAccessibilityData,
+  SnapShotCopyButton,
   SnapShotContentsButton,
   snapShotAccessibilityDetails,
 } from "./SnapShotAttachmentDetails";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ZoomableImage, type ZoomableImageHandle } from "./ZoomableImage";
+import {
+  type EditedImage,
+  ImageAnnotationOverlay,
+  type ImageAnnotationStatus,
+} from "./ImageAnnotationOverlay";
 import { composerFloatingLayerProps } from "./composerEventScope";
 
 interface ExpandedImageDialogProps {
@@ -77,6 +83,16 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
   const zoomableImageRef = useRef<ZoomableImageHandle>(null);
+  // Drawing happens in place over the current image, so the preview around it never moves.
+  const [editing, setEditing] = useState(false);
+  const [editStatus, setEditStatus] = useState<ImageAnnotationStatus>({
+    dirty: false,
+    saving: false,
+  });
+  // A saved edit replaces the draft's bytes; show them here without reopening the preview.
+  const [editedImages, setEditedImages] = useState<Readonly<Record<number, EditedImage>>>({});
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const overlayEscapeRef = useRef<(() => boolean) | null>(null);
   const [returnFocusTarget] = useState(() =>
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
@@ -86,7 +102,16 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const imageCount = preview.images.length;
   const index =
     imageCount > 0 ? (((preview.index + imageOffset) % imageCount) + imageCount) % imageCount : 0;
-  const item = preview.images[index];
+  const previewItem = preview.images[index];
+  const editedImage = editedImages[index];
+  const item =
+    previewItem && editedImage
+      ? {
+          ...previewItem,
+          src: editedImage.src,
+          ...(previewItem.edit ? { edit: { ...previewItem.edit, file: editedImage.file } } : {}),
+        }
+      : previewItem;
   const source: MediaActionSource = item?.actionsSource ?? {
     kind: item?.type === "video" ? "video" : "image",
     name: item?.name ?? "Media",
@@ -103,9 +128,22 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
       }
     : source;
 
-  const navigateImage = useCallback((direction: -1 | 1) => {
+  const exitEdit = () => {
+    setEditing(false);
+    setEditStatus({ dirty: false, saving: false });
+    editButtonRef.current?.focus({ preventScroll: true });
+  };
+  const cancelEdit = () => {
+    if (!editStatus.saving) exitEdit();
+  };
+
+  const navigateImage = (direction: -1 | 1) => {
+    if (editing) {
+      if (editStatus.dirty) return;
+      exitEdit();
+    }
     setImageOffset((current) => current + direction);
-  }, []);
+  };
 
   // The element that opened the preview gets focus back on close. Without
   // this a close button click leaves focus on the unmounted dialog, and the
@@ -124,7 +162,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || isContextMenuOpen() || event.target instanceof HTMLVideoElement)
       return;
-    if (zoomableImageRef.current?.pan(event.key)) {
+    if (!editing && zoomableImageRef.current?.pan(event.key)) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -142,19 +180,27 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     navigateImage(1);
   };
 
+  const handleEscape = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    if (event.key !== "Escape" || isContextMenuOpen()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // While drawing, Escape closes an open text label, else cancels the drawing; the preview stays.
+    if (editing) {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (!overlayEscapeRef.current?.()) cancelEdit();
+      return;
+    }
+    onClose();
+  });
   useEffect(() => {
-    const onEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || isContextMenuOpen()) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
+    const onEscape = (event: globalThis.KeyboardEvent) => handleEscape(event);
     window.addEventListener("keydown", onEscape, { capture: true });
     return () => window.removeEventListener("keydown", onEscape, { capture: true });
-  }, [onClose]);
+  }, []);
 
   if (!item) return null;
   const mediaLabel = item.type === "video" ? "video" : "image";
+  const editTarget = editing && item.type !== "video" ? item.edit : undefined;
   const openOriginalLink =
     item.originalUrl && resolveExternalWebLinkHost(item.originalUrl) !== null ? (
       <OpenMediaLink originalUrl={item.originalUrl} />
@@ -172,7 +218,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        // Drawing ends through Done or Cancel; an outside press must not discard it.
+        if (!open && !editing) onClose();
       }}
     >
       <DialogPopup
@@ -185,7 +232,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         initialFocus={closeButtonRef}
         finalFocus={() => returnFocusTarget}
         onClick={(event) => {
-          if (event.target === event.currentTarget) onClose();
+          if (event.target === event.currentTarget && !editing) onClose();
         }}
       >
         <DialogTitle className="sr-only">Expanded {mediaLabel} preview</DialogTitle>
@@ -196,6 +243,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             variant="media-navigation"
             className="left-0 top-auto -bottom-12 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2"
             aria-label="Previous media"
+            disabled={editing && editStatus.dirty}
             onClick={() => navigateImage(-1)}
           >
             <ChevronLeftIcon className="size-5" />
@@ -209,8 +257,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               size="icon-xs"
               variant="media-close"
               className="absolute right-0 -top-10 z-20"
-              onClick={onClose}
-              aria-label={`Close ${mediaLabel} preview`}
+              onClick={editing ? cancelEdit : onClose}
+              aria-label={editing ? "Cancel drawing" : `Close ${mediaLabel} preview`}
             >
               <XIcon />
             </Button>
@@ -239,6 +287,20 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 src={item.src}
                 name={item.name}
                 onError={() => setFailedImageSrc(item.src)}
+                overlay={
+                  editTarget ? (
+                    <ImageAnnotationOverlay
+                      target={editTarget}
+                      escapeRef={overlayEscapeRef}
+                      onStatusChange={setEditStatus}
+                      onSaved={(edited) => {
+                        setEditedImages((current) => ({ ...current, [index]: edited }));
+                        exitEdit();
+                      }}
+                      onExit={exitEdit}
+                    />
+                  ) : undefined
+                }
               />
             )}
             <div className="mt-2 flex max-w-[var(--media-width)] items-center justify-center gap-1.5 text-xs text-white/80">
@@ -253,6 +315,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       <Button
                         aria-label={contentsLabel}
                         aria-pressed={showingAccessibilityDetails}
+                        disabled={editing}
                         onClick={() =>
                           setAccessibilityDetailsSrc(showingAccessibilityDetails ? null : item.src)
                         }
@@ -272,6 +335,31 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               ) : item.source ? (
                 <SnapShotContentsButton source={item.source} side="top" />
               ) : null}
+              {item.onCopySnapshot && (
+                <div className="-my-1.5">
+                  <SnapShotCopyButton onCopy={item.onCopySnapshot} />
+                </div>
+              )}
+              {item.edit && item.type !== "video" ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        ref={editButtonRef}
+                        aria-label="Draw on image"
+                        aria-pressed={editing}
+                        disabled={showingAccessibilityDetails || editStatus.saving}
+                        onClick={() => (editing ? cancelEdit() : setEditing(true))}
+                        size="icon-micro"
+                        variant={editing ? "default" : "overlay"}
+                      />
+                    }
+                  >
+                    <PencilIcon className="size-3" aria-hidden="true" />
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">Draw on image</TooltipPopup>
+                </Tooltip>
+              ) : null}
             </div>
           </div>
         </MediaActions>
@@ -282,6 +370,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             variant="media-navigation"
             className="right-0 top-auto -bottom-12 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2"
             aria-label="Next media"
+            disabled={editing && editStatus.dirty}
             onClick={() => navigateImage(1)}
           >
             <ChevronRightIcon className="size-5" />

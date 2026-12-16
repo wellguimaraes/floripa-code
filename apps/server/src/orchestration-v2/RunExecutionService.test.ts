@@ -3510,10 +3510,7 @@ it.effect.each(["completed", "interrupted", "cancelled", "failed"] as const)(
         shouldFinalizeRun: () => Effect.succeed(true),
         events: (ids) => Stream.make(rootTerminalEvent(ids, status)),
       });
-      assert.deepEqual(observed, [
-        `run:${status === "completed" ? "waiting" : status}`,
-        "pull-requests-refreshed",
-      ]);
+      assert.deepEqual(observed, [`run:${status}`, "pull-requests-refreshed"]);
     }),
 );
 
@@ -3582,7 +3579,7 @@ it.effect("refreshes pull requests after a provider stream exits with an error",
 );
 
 it.effect.each([
-  { name: "completes a run", moved: true, stopRequested: false, expected: "waiting" },
+  { name: "completes a run", moved: true, stopRequested: false, expected: "completed" },
   { name: "keeps Stop on a run", moved: true, stopRequested: true, expected: "interrupted" },
   { name: "fails an unmoved run", moved: false, stopRequested: false, expected: "failed" },
 ])("$name when its thread detaches from the session", ({ name, moved, stopRequested, expected }) =>
@@ -3644,7 +3641,7 @@ it.effect("keeps completed runs completed when pull request refresh fails", () =
       events: (ids) => Stream.make(rootTerminalEvent(ids, "completed")),
       refreshAfterTurn: Effect.die("refresh failed"),
     });
-    assert.deepEqual(observed, ["run:waiting", "pull-requests-refreshed"]);
+    assert.deepEqual(observed, ["run:completed", "pull-requests-refreshed"]);
   }),
 );
 

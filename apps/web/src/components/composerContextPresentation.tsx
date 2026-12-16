@@ -77,6 +77,8 @@ export type ComposerDraftContextRecord =
 /** What a chip can do beyond showing itself; the composer supplies the handlers. */
 export interface ComposerContextActions {
   environmentId: EnvironmentId | null;
+  /** Workspace root that mention paths are relative to; null when unknown. */
+  cwd: string | null;
   expandImage: (imageId: string) => void;
   expandVideo: (fileId: string) => void;
   openFile: (fileId: string) => void;
@@ -88,6 +90,7 @@ export interface ComposerContextActions {
 
 export const ComposerContextActionsContext = createContext<ComposerContextActions>({
   environmentId: null,
+  cwd: null,
   expandImage: () => {},
   expandVideo: () => {},
   openFile: () => {},

@@ -9,7 +9,7 @@ import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { MarkdownFindContext } from "./chat/markdownFindContext";
 import { act, type ComponentProps, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { create, type ReactTestRenderer } from "react-test-renderer";
+import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { getSyntaxHighlighterPromise } from "../lib/syntaxHighlighting";
@@ -270,6 +270,88 @@ describe("ChatMarkdown favicon privacy", () => {
       await act(async () => {
         renderer?.unmount();
       });
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("Markdown fence previews", () => {
+  const hasButton = (renderer: ReactTestRenderer, label: string) =>
+    renderer.root.findAllByType(Button).some((button) => button.props["aria-label"] === label);
+  const textOf = (instance: ReactTestInstance): string =>
+    instance.children.map((child) => (typeof child === "string" ? child : textOf(child))).join("");
+
+  it.each(["markdown", "md"])(
+    "switches a %s fence between source and rendered markdown",
+    async (language) => {
+      const writeText = vi.fn(async (_text: string) => {});
+      vi.stubGlobal("navigator", { clipboard: { writeText } });
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+      let renderer: ReactTestRenderer | undefined;
+      const source = "# Release notes\n\nThis is **ready**.";
+      const text = [`\`\`\`${language}`, source, "```"].join("\n");
+      const message = (isStreaming: boolean) => (
+        <ChatMarkdown
+          cwd="/tmp/project"
+          text={text}
+          isStreaming={isStreaming}
+          previewMarkdownFences
+        />
+      );
+      try {
+        await act(async () => {
+          renderer = create(message(true));
+        });
+        const mounted = renderer!;
+        expect(hasButton(mounted, "Show rendered markdown")).toBe(false);
+
+        await act(async () => {
+          mounted.update(message(false));
+        });
+        expect(mounted.root.findAllByType("h1")).toHaveLength(0);
+        await act(async () => {
+          codeButton(mounted, "Show rendered markdown").onClick?.({} as never);
+        });
+        expect(textOf(mounted.root.findByType("h1"))).toBe("Release notes");
+        expect(textOf(mounted.root.findByType("strong"))).toBe("ready");
+
+        await act(async () => {
+          codeButton(mounted, "Copy code").onClick?.({} as never);
+        });
+        expect(writeText).toHaveBeenCalledWith(`${source}\n`);
+
+        await act(async () => {
+          codeButton(mounted, "Show markdown source").onClick?.({} as never);
+        });
+        expect(mounted.root.findAllByType("h1")).toHaveLength(0);
+        expect(hasButton(mounted, "Show rendered markdown")).toBe(true);
+      } finally {
+        await act(async () => renderer?.unmount());
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it("only offers previews for markdown fences in enabled messages", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    let renderer: ReactTestRenderer | undefined;
+    const text = "```md\n# Example\n```\n\n```text\n# Plain text\n```";
+    const previewButtons = (mounted: ReactTestRenderer) =>
+      mounted.root
+        .findAllByType(Button)
+        .filter((button) => button.props["aria-label"] === "Show rendered markdown");
+    try {
+      await act(async () => {
+        renderer = create(<ChatMarkdown cwd="/tmp/project" text={text} />);
+      });
+      const mounted = renderer!;
+      expect(previewButtons(mounted)).toHaveLength(0);
+      await act(async () => {
+        mounted.update(<ChatMarkdown cwd="/tmp/project" text={text} previewMarkdownFences />);
+      });
+      expect(previewButtons(mounted)).toHaveLength(1);
+    } finally {
+      await act(async () => renderer?.unmount());
       vi.unstubAllGlobals();
     }
   });
@@ -1293,7 +1375,6 @@ describe("ChatMarkdown heading ids", () => {
       "user-content-install",
       "user-content-install-2",
     ]);
-    expect(new Set(ids).size).toBe(ids.length);
   });
 });
 
@@ -1306,9 +1387,10 @@ describe("ChatMarkdown in-page links", () => {
       const container = document.createElement("div");
       document.body.append(container);
       const root = createRoot(container);
+      const originalUrl = window.location.href;
+      const originalState = window.history.state;
       window.history.replaceState(null, "", "/#/env/thread");
       const scrollIntoView = vi.fn();
-      HTMLElement.prototype.scrollIntoView = scrollIntoView;
       try {
         await act(async () => {
           root.render(
@@ -1322,6 +1404,7 @@ describe("ChatMarkdown in-page links", () => {
           );
         });
         const headings = [...container.querySelectorAll("h2")];
+        for (const heading of headings) heading.scrollIntoView = scrollIntoView;
         expect(headings.map((heading) => heading.id)).toEqual([
           "user-content-1-operating-model",
           "user-content-1-operating-model-1",
@@ -1342,6 +1425,8 @@ describe("ChatMarkdown in-page links", () => {
       } finally {
         await act(async () => root.unmount());
         container.remove();
+        window.history.replaceState(originalState, "", originalUrl);
+        vi.unstubAllGlobals();
       }
     },
   );

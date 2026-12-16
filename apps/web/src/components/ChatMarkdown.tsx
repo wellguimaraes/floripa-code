@@ -1,3 +1,4 @@
+import { useNativeFileDrag } from "../hooks/useNativeFileDrag";
 import { MarkdownFindContext, useFindRevealRef } from "./chat/markdownFindContext";
 import {
   buildFileLinkParentSuffixByPath,
@@ -27,6 +28,7 @@ import {
 import {
   ChevronRightIcon,
   CodeIcon,
+  EyeIcon,
   FileSpreadsheetIcon,
   FileTextIcon,
   GlobeIcon,
@@ -233,6 +235,8 @@ interface ChatMarkdownProps {
   environmentId?: EnvironmentId | undefined;
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
   isStreaming?: boolean;
+  /** Lets `markdown`/`md` fences switch between source and rendered markdown. */
+  previewMarkdownFences?: boolean;
   skills?: ReadonlyArray<Pick<ServerProviderSkill, "name" | "displayName">>;
   className?: string;
   /** Treat single newlines as hard breaks — chat-style user input. */
@@ -968,7 +972,7 @@ function MarkdownCodeBlock({
       language={language}
       fenceTitle={fenceTitle}
       theme={theme}
-      wrapped={wrapped}
+      wrapped={canWrap && wrapped}
       // Find does not count the header, so it must not highlight it either.
       headerProps={THREAD_FIND_IGNORE_PROPS}
       actions={
@@ -1218,6 +1222,9 @@ interface MarkdownFileLinkProps {
   copyMarkdown: string;
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
+  environmentId: EnvironmentId | null;
+  /** Absolute host path a native file drag hands to Finder. */
+  dragPath: string;
   onOpen?: ((targetPath: string) => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenInPanel: (panelPath: string, line: number | undefined) => void;
   openInEditorMenuLabel: string;
@@ -1958,6 +1965,8 @@ const MarkdownFileLink = memo(function MarkdownFileLink({
   copyMarkdown,
   theme,
   threadRef,
+  environmentId,
+  dragPath,
   onOpen,
   onOpenInPanel,
   openInEditorMenuLabel,
@@ -1966,6 +1975,7 @@ const MarkdownFileLink = memo(function MarkdownFileLink({
   onReveal,
   revealLabel,
 }: MarkdownFileLinkProps) {
+  const nativeDrag = useNativeFileDrag(environmentId, () => dragPath);
   const handleOpenInEditor = useCallback(() => {
     if (!onOpen) {
       return;
@@ -2235,6 +2245,7 @@ const MarkdownFileLink = memo(function MarkdownFileLink({
         render={
           hasPrimaryAction ? (
             <ContextChip
+              {...nativeDrag}
               kind="mention"
               render={<a href={href} />}
               className={MARKDOWN_FILE_LINK_CLASS_NAME}
@@ -2258,6 +2269,7 @@ const MarkdownFileLink = memo(function MarkdownFileLink({
             </ContextChip>
           ) : (
             <ContextChip
+              {...nativeDrag}
               kind="mention"
               render={<button type="button" />}
               aria-label={`File options for ${label}`}
@@ -2298,6 +2310,8 @@ function areMarkdownFileLinkPropsEqual(
     previous.copyMarkdown === next.copyMarkdown &&
     previous.theme === next.theme &&
     previous.threadRef === next.threadRef &&
+    previous.environmentId === next.environmentId &&
+    previous.dragPath === next.dragPath &&
     previous.onOpen === next.onOpen &&
     previous.onOpenInPanel === next.onOpenInPanel &&
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
@@ -2316,6 +2330,7 @@ function useChatMarkdownState({
   environmentId: explicitEnvironmentId,
   onTaskListChange,
   isStreaming = false,
+  previewMarkdownFences = false,
   skills = EMPTY_MARKDOWN_SKILLS,
   onUseArtifactTemplate,
   onRunShellCommand,
@@ -2680,6 +2695,8 @@ function useChatMarkdownState({
           copyMarkdown={copyMarkdown}
           theme={resolvedTheme}
           threadRef={threadRef}
+          environmentId={environmentId}
+          dragPath={resolvePathLinkTarget(fileLinkMeta.filePath, cwd ?? "")}
           {...(canUseShellActions ? { onOpen: openInPreferredEditor } : {})}
           onOpenInPanel={openFileInPanel}
           onOpenMedia={
@@ -2708,6 +2725,8 @@ function useChatMarkdownState({
     [
       canUseShellActions,
       canOperatePreview,
+      cwd,
+      environmentId,
       fileLinkParentSuffixByPath,
       openFileInPanel,
       openInPreferredEditor,
@@ -2736,6 +2755,7 @@ function useChatMarkdownState({
       imageBaseDir,
       inlineCodeFileLinkMetaByText,
       isStreaming,
+      previewMarkdownFences,
       linkTargetPreference,
       mathEnabled,
       markdownFileLinkMetaByHref,
@@ -2770,6 +2790,7 @@ function useChatMarkdownState({
       imageBaseDir,
       inlineCodeFileLinkMetaByText,
       isStreaming,
+      previewMarkdownFences,
       linkTargetPreference,
       mathEnabled,
       markdownFileLinkMetaByHref,
@@ -3386,6 +3407,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       expandMedia,
       isStreaming,
       onRunShellCommand,
+      previewMarkdownFences,
       text,
       mathEnabled,
     } = use(ChatMarkdownRendererContext);
@@ -3434,6 +3456,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </MarkdownMermaidCodeBlock>
       );
     }
+    if (previewMarkdownFences && /^(?:markdown|md)$/i.test(language)) {
+      return (
+        <PreviewableMarkdownFence
+          code={codeBlock.code}
+          language={language}
+          fenceTitle={fenceTitle}
+          isStreaming={isStreaming}
+        >
+          {highlightedCode}
+        </PreviewableMarkdownFence>
+      );
+    }
     return (
       <MarkdownCodeBlock
         code={codeBlock.code}
@@ -3452,6 +3486,73 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
 } satisfies Components;
+
+/** A markdown fence that can show its source rendered once the response settles. */
+function PreviewableMarkdownFence({
+  code,
+  language,
+  fenceTitle,
+  isStreaming,
+  children,
+}: {
+  code: string;
+  language: string;
+  fenceTitle: string | null;
+  isStreaming: boolean;
+  children: ReactNode;
+}) {
+  const [showPreview, setShowPreview] = useState(false);
+  const rendered = showPreview && !isStreaming;
+  const { cwd, expandMedia, headingLevelOffset, resolvedTheme, threadRef } = use(
+    ChatMarkdownRendererContext,
+  );
+  const label = rendered ? "Show markdown source" : "Show rendered markdown";
+
+  return (
+    <MarkdownCodeBlock
+      code={code}
+      language={language}
+      fenceTitle={fenceTitle}
+      theme={resolvedTheme}
+      isStreaming={isStreaming}
+      canWrap={!rendered}
+      leadingActions={
+        isStreaming ? null : (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  onClick={() => setShowPreview((value) => !value)}
+                  aria-label={label}
+                  aria-pressed={rendered}
+                />
+              }
+            >
+              {rendered ? <CodeIcon className="size-3" /> : <EyeIcon className="size-3" />}
+            </TooltipTrigger>
+            <TooltipPopup side="top">{label}</TooltipPopup>
+          </Tooltip>
+        )
+      }
+    >
+      {rendered ? (
+        <ChatMarkdown
+          text={code}
+          cwd={cwd}
+          threadRef={threadRef}
+          headingLevelOffset={headingLevelOffset}
+          onImageExpand={expandMedia}
+          className="mt-1 border-t border-border/70 bg-background px-3 py-3"
+        />
+      ) : (
+        children
+      )}
+    </MarkdownCodeBlock>
+  );
+}
 
 function ChatMarkdown({
   text,

@@ -1,4 +1,5 @@
 import {
+  CALM_HOST_PRESSURE,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
@@ -552,6 +553,65 @@ describe("RpcSessionFactory", () => {
         expect(socket.sent.map((message) => decodeJson(message)).filter(isRpcRequest)).toHaveLength(
           1,
         );
+      }),
+    ),
+  );
+
+  it.effect("replays host pressure, including its end, to a later subscriber", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const options = { hostPressure: true };
+        const { factory, sockets } = yield* makeFactory(options);
+        const session = yield* factory.connect(PREPARED);
+        const ready = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        const pressureConfig: ServerConfigType = {
+          ...SERVER_CONFIG,
+          environment: {
+            ...SERVER_CONFIG.environment,
+            capabilities: { ...SERVER_CONFIG.environment.capabilities, hostPressure: true },
+          },
+        };
+        yield* completeInitialConfig(socket, encodeServerConfig(pressureConfig), options);
+        yield* Fiber.join(ready);
+        const observed = yield* Queue.unbounded<ServerConfigStreamEventType>();
+        yield* session.subscribeServerConfig(options).pipe(
+          Stream.runForEach((event) => Queue.offer(observed, event)),
+          Effect.forkChild,
+        );
+        expect((yield* Queue.take(observed)).type).toBe("snapshot");
+        const severe: ServerConfigStreamEventType = {
+          version: 1,
+          type: "hostPressureUpdated",
+          payload: { ...CALM_HOST_PRESSURE, memory: "severe" },
+        };
+        const calmAgain: ServerConfigStreamEventType = {
+          version: 1,
+          type: "hostPressureUpdated",
+          payload: CALM_HOST_PRESSURE,
+        };
+        for (const event of [severe, calmAgain]) {
+          yield* publishConfigEvents(socket, [event]);
+          expect(yield* Queue.take(observed)).toEqual(event);
+          const started = yield* Deferred.make<void>();
+          const replay = yield* session.subscribeServerConfig(options).pipe(
+            Stream.tap(() => Deferred.succeed(started, undefined)),
+            Stream.takeUntil((item) => item.type === "keybindingsUpdated"),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* Deferred.await(started);
+          const marker: ServerConfigStreamEventType = {
+            version: 1,
+            type: "keybindingsUpdated",
+            payload: { keybindings: [], issues: [] },
+          };
+          yield* publishConfigEvents(socket, [marker]);
+          expect(yield* Queue.take(observed)).toEqual(marker);
+          // The calm event is replayed too, so a subscriber holding a warning clears it.
+          expect(Array.from(yield* Fiber.join(replay)).slice(1)).toEqual([event, marker]);
+        }
       }),
     ),
   );

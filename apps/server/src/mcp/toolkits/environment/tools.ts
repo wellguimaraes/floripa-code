@@ -2,6 +2,7 @@ import {
   BackgroundActivityProfile,
   BackgroundActivityProfileSelection,
   ExecutionEnvironmentDescriptor,
+  HostPressureLevel,
   OrchestratorMcpFailure,
   ServerSettings,
   ServerSettingsPatch,
@@ -9,6 +10,7 @@ import {
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -35,18 +37,35 @@ const shared = {
     ServerEnvironment.ServerEnvironment,
     Settings.ServerSettingsService,
     ThreadCommandExecutor.ThreadCommandExecutor,
+    HostResources.HostResources,
   ],
 };
+const Machine = Schema.Struct({
+  pressure: Schema.Struct({
+    memory: HostPressureLevel,
+    cpu: HostPressureLevel,
+    disk: HostPressureLevel,
+  }).annotate({
+    description:
+      "Whether work here is stalling, by cause. `none` is fine even when busy; `elevated` slows agents; `severe` stalls or fails them.",
+  }),
+  cpuCount: Schema.Number,
+  cpuUsedPercent: Schema.NullOr(Schema.Number),
+  memoryAvailableGb: Schema.Number,
+  memoryTotalGb: Schema.Number,
+  diskFreeGb: Schema.NullOr(Schema.Number),
+});
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
   description:
-    "Read this server's identity and selected environment preferences. Provider/model availability is exposed by orchestrator_capabilities. Writing instructions are limited to 4,000 characters.",
+    "Read this server's identity, selected environment preferences and current machine load. Provider/model availability is exposed by orchestrator_capabilities. Writing instructions are limited to 4,000 characters.",
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
     label: Schema.String,
     serverVersion: Schema.String,
     platform: ExecutionEnvironmentDescriptor.fields.platform,
     preferences: Schema.Struct(PreferenceFields),
+    machine: Machine,
   }),
 })
   .annotate(Tool.Readonly, true)

@@ -1,4 +1,5 @@
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { copySnapshot } from "./copySnapshot";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { runtimeModeConfig, runtimeModeOptions as runtimeModes } from "./runtimeModeConfig";
@@ -44,6 +45,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
@@ -199,7 +201,10 @@ import {
 } from "../../lib/terminalContext";
 import { useComposerPathSearch } from "../../lib/composerPathSearchState";
 import { useBrowsesHome, useHomePathBrowse } from "../../lib/homePathBrowse";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import {
   getRestingComposerImagePreviewCounts,
   shouldAnimateComposerRestingTransition,
@@ -318,6 +323,8 @@ import {
   buildExpandedImagePreview,
   type ExpandedImagePreview,
 } from "./ExpandedImagePreview";
+import type { EditedImage } from "./ImageAnnotationOverlay";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
   SnapShotAttachmentDetails,
@@ -1141,6 +1148,10 @@ import {
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useDelayedStatus } from "../../hooks/useDelayedStatus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { Kbd } from "../ui/kbd";
+import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
+import { useFreshSessionArmed } from "./freshSessionArms";
 import { usePanelAnimationSettings } from "../../panelAnimations";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { readEnvironmentScope } from "../../state/session";
@@ -1382,6 +1393,16 @@ export interface ChatComposerHandle {
   restoreAfterTimelineReachedEnd: () => void;
   collapseForTimelineScrollKey: (key: string) => void;
   addDroppedFiles: (files: File[]) => void;
+  /**
+   * Stages files only when this composer belongs to `threadRef`: null for another thread, else
+   * whether intake staged any of them (it reports its own rejections).
+   */
+  attachFilesToThread: (threadRef: ScopedThreadRef, files: File[]) => Promise<boolean> | null;
+  /** The largest such file `threadRef`'s composer stages, or why it can't; null for another thread. */
+  attachmentLimitFor: (
+    threadRef: ScopedThreadRef,
+    file: Pick<File, "name" | "type">,
+  ) => { readonly maxBytes: number } | { readonly error: string } | null;
   addDroppedFolders: (folders: File[]) => void;
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
@@ -1860,11 +1881,49 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const openPrLink = useOpenPrLink(routeThreadRef);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
+  /** Stores a drawn-on image under the same draft id; null when it could not be stored. */
+  const saveComposerImageEdit = useStableCallback(
+    async (imageId: string, file: File): Promise<EditedImage | null> => {
+      if (questionAttachmentTarget && activePendingIsResponding) return null;
+      const prepared = await prepareImageForAttachment(
+        file,
+        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+      ).catch(() => null);
+      if (!prepared?.ok) return null;
+      // The edited bytes replace the old ones under the same id, so its finished upload is stale.
+      releaseAttachmentUpload(imageId);
+      const draftStore = useComposerDraftStore.getState();
+      if (!draftStore.replaceImageFile(attachmentDraftTarget, imageId, prepared.file)) return null;
+      const stored = draftStore
+        .getComposerDraft(attachmentDraftTarget)
+        ?.images.find((image) => image.id === imageId);
+      return stored ? { src: stored.previewUrl, file: stored.file } : null;
+    },
+  );
+  /** Copies a snapshot image with its context fragment; `buildContextClipboardFragment` is defined below. */
+  const copyComposerSnapshot = useStableCallback(async (imageId: string) => {
+    const image = composerImages.find((candidate) => candidate.id === imageId);
+    if (!image) throw new Error("Snapshot is no longer available.");
+    const contextId = toKindScopedComposerContextId("image", image.id);
+    const fragment = buildContextClipboardFragment([contextId]);
+    if (!fragment || !image.previewUrl) throw new Error("The snapshot is not ready to copy.");
+    await copySnapshot(
+      image.previewUrl,
+      formatComposerContextReference({ kind: "image", contextId, label: image.name }),
+      fragment,
+    );
+  });
   const composerContextActions = useMemo(
     () => ({
       environmentId,
+      cwd: gitCwd,
       expandImage: (imageId: string) => {
-        const preview = buildExpandedImagePreview(composerImages, imageId);
+        const preview = buildExpandedImagePreview(
+          composerImages,
+          imageId,
+          copyComposerSnapshot,
+          saveComposerImageEdit,
+        );
         if (preview) onExpandImage(preview);
       },
       openFile: setPreviewFileId,
@@ -1903,9 +1962,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerFiles,
       composerImages,
       environmentId,
+      gitCwd,
       onExpandImage,
       openPrLink,
       routeThreadRef,
+      copyComposerSnapshot,
+      saveComposerImageEdit,
     ],
   );
   const composerContextRecords = useMemo(
@@ -1953,11 +2015,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? needsReattachFileCount === 1
           ? "Attach the interrupted file again or remove it"
           : "Attach the interrupted files again or remove them"
-        : attachmentUploadBlockReason({
-            imageIds: [...composerImages, ...composerFiles].map((attachment) => attachment.id),
-            uploadsByImageId,
-            environmentId,
-          })
+        : // A plain send waits for its uploads. Answers and approval redirects need them first.
+          questionAttachmentTarget ||
+            pendingApprovals.some((approval) => !heldRequestIds.has(approval.requestId))
+          ? attachmentUploadBlockReason({
+              imageIds: [...composerImages, ...composerFiles].map((attachment) => attachment.id),
+              uploadsByImageId,
+              environmentId,
+            })
+          : null
       : null);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const addComposerDraftImages = useComposerDraftStore((store) => store.addImages);
@@ -3170,7 +3236,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               attachment,
               uploadsByImageId[attachment.id],
             );
-            return record ? [record] : [];
+            if (!record) return [];
+            // A snapshot's app and accessibility data travel with it into another composer.
+            return [
+              record.kind === "image" && attachment.type === "image" && attachment.source
+                ? { ...record, source: attachment.source }
+                : record,
+            ];
           }),
       ];
       if (records.length === 0) return null;
@@ -3251,6 +3323,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           sizeBytes: file.size,
           previewUrl: URL.createObjectURL(file),
           file,
+          ...(record.source ? { source: record.source } : {}),
         });
         if (!accepted.includes(localId))
           fail("The draft rejected this attachment (duplicate or attachment limit reached).");
@@ -4577,6 +4650,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
 
   // ------------------------------------------------------------------
+  // Prompt suggestion (Settings > General > Suggest next prompt, off by default)
+  // ------------------------------------------------------------------
+  // Escape dismisses the suggestion so Tab moves focus again.
+  const { suggestion: promptSuggestion, dismiss: dismissPromptSuggestion } = usePromptSuggestion(
+    environmentId,
+    activeThread,
+  );
+  // After /clear the next message starts a fresh session that cannot see what the suggestion refers to.
+  const freshSessionArmed = useFreshSessionArmed(scopedThreadKey(routeThreadRef));
+  // Offered only where the default placeholder would show, so it never hides a pending question.
+  const offeredPromptSuggestion =
+    phase !== "running" &&
+    phase !== "disconnected" &&
+    !isConnecting &&
+    !isSendBusy &&
+    !freshSessionArmed &&
+    composerContextRecords.size === 0 &&
+    !isComposerApprovalState &&
+    !activePendingProgress &&
+    !(showPlanFollowUpPrompt && activeProposedPlan) &&
+    !projectSelectionRequired &&
+    !showProviderUnavailable
+      ? promptSuggestion
+      : null;
+
+  // ------------------------------------------------------------------
   // Callbacks: command key
   // ------------------------------------------------------------------
   const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem = false) => {
@@ -4602,7 +4701,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return true;
     }
     if (key === "Escape") {
-      if (!menuIsActive || event.isComposing || event.keyCode === 229) return false;
+      if (event.isComposing || event.keyCode === 229) return false;
+      if (!menuIsActive && offeredPromptSuggestion !== null && promptRef.current.length === 0) {
+        dismissPromptSuggestion();
+        return true;
+      }
+      if (!menuIsActive) return false;
       dismissComposerTrigger(trigger);
       composerMenuOpenRef.current = false;
       return true;
@@ -4633,6 +4737,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onSelectComposerItem(selectedItem);
         return true;
       }
+    }
+    const acceptedSuggestion = promptSuggestionToAccept(offeredPromptSuggestion, promptRef.current);
+    if (
+      key === "Tab" &&
+      acceptedSuggestion !== null &&
+      !menuIsActive &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.isComposing &&
+      event.keyCode !== 229
+    ) {
+      // The typing guard must see this draft, so an approval that lands next is not answered with it.
+      return applyPromptReplacement(0, 0, acceptedSuggestion);
     }
     if ((key === "ArrowUp" || key === "ArrowDown") && submissionIntent === null) {
       return navigatePromptHistory(key === "ArrowUp" ? "backward" : "forward", event);
@@ -5399,7 +5518,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             aria-label={`Preview ${image.name}`}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
-              const preview = buildExpandedImagePreview(composerImages, image.id);
+              const preview = buildExpandedImagePreview(
+                composerImages,
+                image.id,
+                copyComposerSnapshot,
+                saveComposerImageEdit,
+              );
               if (preview) onExpandImage(preview);
             }}
           >
@@ -5857,16 +5981,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       countQuestionAttachments(otherQuestionKeys)
     );
   };
-  /** Resolves true when at least one chip was inserted for the accepted attachments. */
-  const addComposerAttachments = async (
+  /** Resolves with whether inline chips were inserted and how many attachments the draft took. */
+  const stageComposerAttachments = async (
     files: File[],
     options?: {
       readonly source?: ChatFileAttachment["source"];
       readonly selection?: { start: number; end: number };
       readonly skipImageInlineChip?: boolean;
     },
-  ): Promise<boolean> => {
-    if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return false;
+  ): Promise<{ readonly inserted: boolean; readonly staged: number }> => {
+    const notStaged = { inserted: false, staged: 0 };
+    if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return notStaged;
     if (
       pendingUserInputs.length > 0 &&
       (!supportsQuestionAttachments ||
@@ -5877,7 +6002,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         type: "error",
         title: "This question cannot accept attachments.",
       });
-      return false;
+      return notStaged;
     }
     // Captured before the awaits below: the user may switch threads while a
     // large image is being compressed, and the attachments and errors belong
@@ -5967,11 +6092,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     setThreadError(threadId, error);
     let insertedAny = false;
+    let stagedCount = 0;
     if (acceptedFiles.length > 0) {
       // Only files the draft actually took get a chip; a duplicate is deduped by the store
       // and a chip for it would point at nothing.
       const storedIds = new Set(addComposerFilesToDraft(acceptedFiles));
       const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
+      // A file that restores a needs-reattach marker takes the marker's slot instead of
+      // appending, so it is staged without being listed in `storedIds`.
+      const draftFileIds = new Set(
+        useComposerDraftStore
+          .getState()
+          .getComposerDraft(attachmentDraftTarget)
+          ?.files.map((file) => file.id),
+      );
+      stagedCount = acceptedFiles.filter((file) => draftFileIds.has(file.id)).length;
       if (storedFiles.length > 0) {
         insertedAny = insertAttachmentReferences(
           storedFiles.map(fileContextReference),
@@ -5990,7 +6125,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       }
     }
-    if (acceptedImages.length === 0) return insertedAny;
+    if (acceptedImages.length === 0) return { inserted: insertedAny, staged: stagedCount };
 
     pendingImageCompressionsRef.current.set(
       attachmentTargetKey,
@@ -6032,7 +6167,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         !useQuestionAttachmentPreparation.getState().counts[questionAttachmentTarget]
       ) {
         for (const image of nextImages) URL.revokeObjectURL(image.previewUrl);
-        return false;
+        return { inserted: false, staged: stagedCount };
       }
       const storedImageIds = new Set(
         nextImages.length === 1 && nextImages[0]
@@ -6042,6 +6177,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             : [],
       );
       const storedImages = nextImages.filter((image) => storedImageIds.has(image.id));
+      stagedCount += storedImages.length;
       if (storedImages.length > 0 && imageAttachmentsGetChips) {
         insertedAny =
           insertAttachmentReferences(storedImages.map(imageContextReference)) || insertedAny;
@@ -6064,8 +6200,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         pendingImageCompressionsRef.current.delete(attachmentTargetKey);
       }
     }
-    return insertedAny;
+    return { inserted: insertedAny, staged: stagedCount };
   };
+
+  /** Resolves true when at least one chip was inserted for the accepted attachments. */
+  const addComposerAttachments = async (
+    files: File[],
+    options?: Parameters<typeof stageComposerAttachments>[1],
+  ): Promise<boolean> => (await stageComposerAttachments(files, options)).inserted;
 
   /**
    * Chips for freshly attached files land at the caret; when the editor cannot take
@@ -6203,7 +6345,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     // composer is at its attachment limit: `addComposerAttachments` surfaces
     // those as a toast and a thread error. An early return here would swallow
     // the paste with no feedback.
+    // A copied snapshot carries its image file beside its context fragment; the importer brings
+    // back the snapshot's app and accessibility data, which a bare file paste would drop.
+    const pastedContext =
+      !isLiteralPendingAnswer &&
+      (readPastedComposerContext(event.clipboardData)?.records.length ?? 0) > 0;
     if (
+      !pastedContext &&
       files.length > 0 &&
       activeThreadId &&
       shouldHandleComposerAttachmentPaste({ files, plainText })
@@ -6215,7 +6363,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
 
     // Copied T3 chips need the structured importer to bring their records and files along.
-    if ((readPastedComposerContext(event.clipboardData)?.records.length ?? 0) > 0) return;
+    if (pastedContext) return;
     if (!foldPastedText(plainText, bypassAutoAttachment)) {
       return;
     }
@@ -6436,6 +6584,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setIsComposerModelPickerOpen(true);
   }, [composerControlsHidden, setIsComposerFocused, setIsComposerScrollCollapsed]);
 
+  const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
+    threadRef.environmentId === routeThreadRef.environmentId &&
+    threadRef.threadId === routeThreadRef.threadId;
+
   useImperativeHandle(
     composerRef,
     () => ({
@@ -6466,6 +6618,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         void addComposerAttachments(files).then((inserted) => {
           if (!inserted) focusComposer();
         });
+      },
+      attachFilesToThread: (threadRef, files) => {
+        if (!composerBelongsToThread(threadRef)) return null;
+        const draftKey = attachmentTargetKeyRef.current;
+        return stageComposerAttachments(files).then(({ inserted, staged }) => {
+          // Intake can finish after a switch to another chat; leave that chat's caret alone.
+          if (!inserted && attachmentTargetKeyRef.current === draftKey) focusComposer();
+          return staged > 0;
+        });
+      },
+      attachmentLimitFor: (threadRef, file) => {
+        if (!composerBelongsToThread(threadRef)) return null;
+        // Images are compressed during intake, so only the app ceiling applies before reading.
+        if (classifyComposerAttachmentFile(file) !== "file") {
+          return { maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES };
+        }
+        return fileStagingLimit === null
+          ? { error: "This server does not support file attachments." }
+          : { maxBytes: fileStagingLimit };
       },
       addDroppedFolders: (folders: File[]) => {
         const target = folderDropTarget({
@@ -6704,6 +6875,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     [
       activeThread,
       addComposerAttachments,
+      stageComposerAttachments,
+      fileStagingLimit,
+      routeThreadRef,
       foldPastedText,
       composerDraftTarget,
       composerModelOptions,
@@ -7229,6 +7403,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                   const preview = buildExpandedImagePreview(
                                     composerImages,
                                     image.id,
+                                    copyComposerSnapshot,
+                                    saveComposerImageEdit,
                                   );
                                   if (!preview) return;
                                   onExpandImage(preview);
@@ -7253,6 +7429,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             {image.source?.kind === "snap-shot" ? (
                               <SnapShotAttachmentDetails
                                 source={image.source}
+                                onCopySnapshot={
+                                  image.previewUrl
+                                    ? () => copyComposerSnapshot(image.id)
+                                    : undefined
+                                }
                                 className={cn(
                                   upload?.status === "uploading" && "bottom-4",
                                   upload?.status === "failed" && "bottom-8",
@@ -7598,7 +7779,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                 ? "Enable a provider in Settings to send a message"
                                 : phase === "disconnected"
                                   ? DISCONNECTED_COMPOSER_PLACEHOLDER
-                                  : "Ask anything, @tag files/folders, $use skills, or / for commands"
+                                  : (offeredPromptSuggestion ??
+                                    "Ask anything, @tag files/folders, $use skills, or / for commands")
+                    }
+                    placeholderSuffix={
+                      offeredPromptSuggestion !== null ? (
+                        // The placeholder ignores pointer events so clicks reach the editor; only this hint opts back in.
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          aria-label="Use suggested prompt"
+                          className="pointer-events-auto ml-2 inline-flex cursor-pointer rounded align-[1px] [&:hover_kbd]:text-foreground"
+                          onPointerDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            const accepted = promptSuggestionToAccept(
+                              offeredPromptSuggestion,
+                              promptRef.current,
+                            );
+                            if (accepted !== null) applyPromptReplacement(0, 0, accepted);
+                          }}
+                        >
+                          <Kbd variant="outline">⇥ Tab</Kbd>
+                        </button>
+                      ) : undefined
                     }
                     disabled={
                       isConnecting ||

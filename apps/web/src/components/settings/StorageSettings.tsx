@@ -21,6 +21,7 @@ import { toastManager } from "../ui/toast";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { ScopedSwitch } from "./ScopedSwitch";
 import {
   NumberField,
   NumberFieldDecrement,
@@ -96,6 +97,37 @@ function WorktreesDirectoryRow() {
               updateSettings({ worktreesDirectory: value });
             edited.current = false;
           }}
+        />
+      }
+    />
+  );
+}
+
+/** Shows only when every machine in scope is a Mac, since only macOS servers honor it. */
+function FastWorktreeCheckoutRow() {
+  const { connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  if (
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.fastWorktreeCheckout !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsRow
+      {...searchableSetting("storage-worktrees-fast-checkout")}
+      serverScoped
+      settingKeys={["fastWorktreeCheckout"]}
+      description="Beta. Clone new worktrees from a checkout cached in the Floripa Code home folder instead of writing every file. Uses Git's normal checkout when it can't. Turning it off deletes the cache."
+      control={
+        <ScopedSwitch
+          settingKeys={["fastWorktreeCheckout"]}
+          checked={settings.fastWorktreeCheckout}
+          onCheckedChange={(checked) => updateSettings({ fastWorktreeCheckout: Boolean(checked) })}
+          aria-label="Fast worktree checkout"
         />
       }
     />
@@ -470,6 +502,7 @@ export function StorageSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="storage-worktrees" title="Worktrees">
         {!isProjectScope && <WorktreesDirectoryRow />}
+        {!isProjectScope && <FastWorktreeCheckoutRow />}
         {isProjectScope && (
           <SettingsRow
             title="Automatic worktree cleanup"

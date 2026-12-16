@@ -1,12 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeOS from "node:os";
@@ -76,6 +79,7 @@ function runShellEnvironment(input: {
     command: ChildProcess.Command,
   ) => string | { output: string; exitCode: number };
   readonly failure?: PlatformError.PlatformError;
+  readonly processSpawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
 }) {
   const layerEnvironment = Layer.succeed(
     DesktopEnvironment.DesktopEnvironment,
@@ -85,15 +89,16 @@ function runShellEnvironment(input: {
   );
   const layerSpawner = Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make((command) => {
-      if (input.failure !== undefined) return Effect.fail(input.failure);
-      const result = input.handler(command);
-      return Effect.succeed(
-        typeof result === "string"
-          ? makeProcess(result)
-          : makeProcess(result.output, result.exitCode),
-      );
-    }),
+    input.processSpawner ??
+      ChildProcessSpawner.make((command) => {
+        if (input.failure !== undefined) return Effect.fail(input.failure);
+        const result = input.handler(command);
+        return Effect.succeed(
+          typeof result === "string"
+            ? makeProcess(result)
+            : makeProcess(result.output, result.exitCode),
+        );
+      }),
   );
 
   const program = Effect.gen(function* () {
@@ -164,6 +169,54 @@ describe("DesktopShellEnvironment", () => {
         assert.deepEqual(commands, ["/usr/local/bin/fish"]);
         assert.equal(env.PATH, "/home/test/.local/bin:/usr/bin");
       }),
+  );
+
+  it.effect("recovers the login-shell PATH when the first probe outlasts the timeout", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+      const output = envOutput({ PATH: "/opt/homebrew/bin:/usr/bin" });
+      const slowProbeStarted = yield* Deferred.make<void>();
+      let shellProbes = 0;
+      const install = yield* runShellEnvironment({
+        env,
+        platform: "darwin",
+        handler: () => "",
+        processSpawner: ChildProcessSpawner.make((command) => {
+          if (command._tag !== "StandardCommand" || command.command !== "/bin/zsh") {
+            return Effect.succeed(makeProcess(""));
+          }
+          shellProbes += 1;
+          if (shellProbes > 1) return Effect.succeed(makeProcess(output));
+          // A cold start: the first login shell answers, but only after 7s.
+          const slow = Effect.sleep("7 seconds");
+          const stdout = Stream.fromEffect(slow.pipe(Effect.as(textEncoder.encode(output))));
+          return Deferred.succeed(slowProbeStarted, undefined).pipe(
+            Effect.as(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(125),
+                stdout,
+                stderr: Stream.empty,
+                all: stdout,
+                exitCode: slow.pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+                isRunning: Effect.succeed(true),
+                kill: () => Effect.void,
+                stdin: Sink.drain,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+                unref: Effect.succeed(Effect.void),
+              }),
+            ),
+          );
+        }),
+      }).pipe(Effect.provide(Logger.layer([])), Effect.forkChild);
+
+      yield* Deferred.await(slowProbeStarted);
+      yield* TestClock.adjust("10 minutes");
+      yield* Fiber.join(install);
+
+      assert.equal(shellProbes, 2);
+      assert.equal(env.PATH, "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+    }),
   );
 
   it.effect("tries the account shell before the platform fallback when SHELL has no PATH", () =>

@@ -20,10 +20,13 @@ export function UserImageThumbnail({
   image,
   images,
   onImageExpand,
+  onCopySnapshot,
 }: {
   image: ChatImageAttachment;
   images: ReadonlyArray<ChatImageAttachment>;
   onImageExpand: (preview: ExpandedImagePreview) => void;
+  /** Copies a snapshot with its app and accessibility data; omitted where that is unavailable. */
+  onCopySnapshot?: ((imageId: string) => Promise<void>) | undefined;
 }) {
   return (
     <div
@@ -40,7 +43,7 @@ export function UserImageThumbnail({
           className="block h-full w-full cursor-zoom-in"
           aria-label={`Preview ${image.name}`}
           onClick={() => {
-            const preview = buildExpandedImagePreview(images, image.id);
+            const preview = buildExpandedImagePreview(images, image.id, onCopySnapshot);
             if (preview) onImageExpand(preview);
           }}
         >
@@ -52,7 +55,10 @@ export function UserImageThumbnail({
         </div>
       )}
       {image.previewUrl && image.source?.kind === "snap-shot" ? (
-        <SnapShotAttachmentDetails source={image.source} />
+        <SnapShotAttachmentDetails
+          source={image.source}
+          onCopySnapshot={onCopySnapshot ? () => onCopySnapshot(image.id) : undefined}
+        />
       ) : null}
     </div>
   );
@@ -65,6 +71,7 @@ export function UserImageThumbnail({
 export function MessageImageStack(props: {
   readonly images: ReadonlyArray<ChatImageAttachment>;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
+  readonly onCopySnapshot?: ((imageId: string) => Promise<void>) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const count = props.images.length;
@@ -103,6 +110,7 @@ export function MessageImageStack(props: {
               key={image.id}
               image={image}
               images={props.images}
+              onCopySnapshot={props.onCopySnapshot}
               onImageExpand={(preview) => {
                 // The full picture replaces the grid rather than opening over it.
                 setOpen(false);

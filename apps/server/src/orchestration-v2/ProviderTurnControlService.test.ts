@@ -276,6 +276,7 @@ it.effect(
           isLive: (providerSessionId) => Effect.succeed(providerSessionId === oldSessionId),
           close: () => Effect.void,
           closeInstance: () => Effect.void,
+          subscribePromptSuggestion: () => Stream.empty,
           release: () => Effect.void,
           detach: () => Effect.void,
         }),

@@ -381,6 +381,22 @@ const make = Effect.gen(function* () {
       );
       if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
     }
+    const worktreePathReason = Effect.fn("StorageCleanup.worktreePathReason")(function* (
+      worktreePath: string,
+    ) {
+      // Roots are canonical, so compare canonical paths. A symlinked parent
+      // (a linked drive) is fine; a symlinked worktree directory is not.
+      const realPath = yield* fs.realPath(worktreePath);
+      const realParent = yield* fs.realPath(path.dirname(worktreePath));
+      if (realPath !== path.join(realParent, path.basename(worktreePath)))
+        return "worktree is a symbolic link";
+      if (!roots.some((root) => inside(root, realPath)))
+        return "outside the managed worktree folder";
+      // A linked worktree has a .git file. Never remove a main checkout.
+      if ((yield* fs.stat(path.join(worktreePath, ".git"))).type !== "File")
+        return "not a linked worktree";
+      return null;
+    });
     const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
@@ -430,19 +446,44 @@ const make = Effect.gen(function* () {
         if (!deleted && !storageCleanupThreadIdle(thread, now))
           return keep("thread is running or has pending work");
         if (hasTerminal(worktreePath)) return keep("open terminal");
-        // Roots are canonical, so compare canonical paths. A symlinked parent
-        // (a linked drive) is fine; a symlinked worktree directory is not.
-        const realPath = yield* fs.realPath(worktreePath);
-        const realParent = yield* fs.realPath(path.dirname(worktreePath));
-        if (realPath !== path.join(realParent, path.basename(worktreePath)))
-          return keep("worktree is a symbolic link");
-        if (!roots.some((root) => inside(root, realPath)))
-          return keep("outside the managed worktree folder");
+        const old =
+          !deleted &&
+          settings.worktreeAfterDays !== null &&
+          storageCleanupActivityAt(thread) < now - settings.worktreeAfterDays * DAY_MS;
+        const settledFor =
+          deleted || thread.settledAt === null
+            ? null
+            : now - DateTime.toEpochMillis(thread.settledAt);
+        const settledDays = settledFor === null ? null : Math.floor(settledFor / DAY_MS);
+        const settled =
+          settledFor !== null &&
+          settings.worktreeSettledAfterDays !== null &&
+          settledFor >= settings.worktreeSettledAfterDays * DAY_MS;
+        let eligible = deleted || old || settled;
+        let removalReason = deleted
+          ? "thread was deleted"
+          : old
+            ? `inactive for ${Math.floor((now - storageCleanupActivityAt(thread)) / DAY_MS)} days`
+            : `settled for ${settledDays} days`;
+        const notDueReason =
+          !deleted && settings.worktreeAfterDays !== null
+            ? `inactive for ${Math.floor((now - storageCleanupActivityAt(thread)) / DAY_MS)} of ${settings.worktreeAfterDays} days`
+            : settings.worktreeSettledAfterDays !== null
+              ? settledFor === null
+                ? "not settled"
+                : `settled for ${settledDays} of ${settings.worktreeSettledAfterDays} days`
+              : settings.worktreeOnMerge
+                ? "not merged"
+                : settings.worktreeUnchanged
+                  ? "has commits beyond the default branch"
+                  : "no rules apply";
+        // Only Git-based rules can make a not-yet-due worktree eligible, so skip Git otherwise.
+        if (!eligible && !settings.worktreeUnchanged && !settings.worktreeOnMerge)
+          return keep(notDueReason);
+        const pathReason = yield* worktreePathReason(worktreePath);
+        if (pathReason !== null) return keep(pathReason);
         if (yield* containsProjectRoot(worktreePath, [project, ...snapshot.projects]))
           return keep("contains a project checkout");
-        // A linked worktree has a .git file. Never remove a main checkout.
-        if ((yield* fs.stat(path.join(worktreePath, ".git"))).type !== "File")
-          return keep("not a linked worktree");
         const status = yield* git.statusDetailsLocal(worktreePath);
         if (!status.isRepo || status.branch !== thread.branch)
           return keep("repository or branch changed");
@@ -458,29 +499,10 @@ const make = Effect.gen(function* () {
         )
           return keep("settled moments ago");
         const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
-        const old =
-          !deleted &&
-          settings.worktreeAfterDays !== null &&
-          storageCleanupActivityAt(thread) < now - settings.worktreeAfterDays * DAY_MS;
-        const settledFor =
-          deleted || thread.settledAt === null
-            ? null
-            : now - DateTime.toEpochMillis(thread.settledAt);
-        const settledDays = settledFor === null ? null : Math.floor(settledFor / DAY_MS);
-        const settled =
-          settledFor !== null &&
-          settings.worktreeSettledAfterDays !== null &&
-          settledFor >= settings.worktreeSettledAfterDays * DAY_MS;
         // Settling says nothing about the work being saved elsewhere.
         if (settled && !old && (yield* hasUnpushedCommits(worktreePath)))
           return keep("has commits that are not pushed");
-        let eligible = deleted || old || settled;
-        let removalReason = deleted
-          ? "thread was deleted"
-          : old
-            ? `inactive for ${Math.floor((now - storageCleanupActivityAt(thread)) / DAY_MS)} days`
-            : `settled for ${settledDays} days`;
-        if (!eligible && (settings.worktreeUnchanged || settings.worktreeOnMerge)) {
+        if (!eligible) {
           const repositoryCwd = path.resolve(project.workspaceRoot);
           const remote = yield* git.resolvePrimaryRemoteName(repositoryCwd);
           const branch = yield* git.resolveDefaultBranchName(repositoryCwd, remote);
@@ -523,106 +545,102 @@ const make = Effect.gen(function* () {
             if (eligible) removalReason = "pull request was merged";
           }
         }
-        if (!eligible)
-          return keep(
-            !deleted && settings.worktreeAfterDays !== null
-              ? `inactive for ${Math.floor((now - storageCleanupActivityAt(thread)) / DAY_MS)} of ${settings.worktreeAfterDays} days`
-              : settings.worktreeSettledAfterDays !== null
-                ? settledFor === null
-                  ? "not settled"
-                  : `settled for ${settledDays} of ${settings.worktreeSettledAfterDays} days`
-                : settings.worktreeOnMerge
-                  ? "not merged"
-                  : "has commits beyond the default branch",
-          );
+        if (!eligible) return keep(notDueReason);
+        // Size is an estimate; a turn starting in this checkout must not wait for directory traversal.
         const bytes = yield* measureWorktree(worktreePath);
-        // Re-read after Git/host calls and size measurement so a queued turn,
-        // resumed session or new thread sharing this path cancels the removal.
-        const latestSnapshot = yield* readThreads();
-        if (yield* containsProjectRoot(worktreePath, [project, ...latestSnapshot.projects]))
-          return keep("contains a project checkout");
-        const latest = latestSnapshot.threads.filter(
-          (entry) =>
-            entry.worktreePath !== null && path.resolve(entry.worktreePath) === worktreePath,
-        );
-        if (hasTerminal(worktreePath)) return keep("open terminal");
-        if (deleted) {
-          if (
-            latest.length > 0 ||
-            !resolveWorktreeCleanup(yield* settingsService.getSettings, thread.projectId)
-              .worktreeOnDelete
-          )
-            return keep("thread or cleanup settings changed since check");
-          // V2 deletion queues durable cleanup. Do not remove its checkout until
-          // every effect has finished successfully or was explicitly cancelled.
-          const pendingCleanup = yield* sql`
+        return yield* withWorkspaceLease(
+          worktreePath,
+          Effect.gen(function* () {
+            const finalPathReason = yield* worktreePathReason(worktreePath);
+            if (finalPathReason !== null) return keep(finalPathReason);
+            // Re-read after Git/host calls and size measurement so a queued turn,
+            // resumed session or new thread sharing this path cancels the removal.
+            const latestSnapshot = yield* readThreads();
+            if (yield* containsProjectRoot(worktreePath, [project, ...latestSnapshot.projects]))
+              return keep("contains a project checkout");
+            const latest = latestSnapshot.threads.filter(
+              (entry) =>
+                entry.worktreePath !== null && path.resolve(entry.worktreePath) === worktreePath,
+            );
+            if (hasTerminal(worktreePath)) return keep("open terminal");
+            if (deleted) {
+              if (
+                latest.length > 0 ||
+                !resolveWorktreeCleanup(yield* settingsService.getSettings, thread.projectId)
+                  .worktreeOnDelete
+              )
+                return keep("thread or cleanup settings changed since check");
+              // V2 deletion queues durable cleanup. Do not remove its checkout until
+              // every effect has finished successfully or was explicitly cancelled.
+              const pendingCleanup = yield* sql`
             SELECT 1 FROM orchestration_v2_effect_outbox
             WHERE thread_id = ${thread.id} AND status NOT IN ('succeeded', 'cancelled') LIMIT 1
           `;
-          if (pendingCleanup.length > 0) return keep("thread deletion is still pending");
-        } else if (
-          latest.length !== 1 ||
-          latest[0]!.id !== thread.id ||
-          !storageCleanupThreadIdle(latest[0]!, now) ||
-          storageCleanupActivityAt(latest[0]!) !== storageCleanupActivityAt(thread) ||
-          !Equal.equals(latest[0]!.settledAt, thread.settledAt)
-        )
-          return keep("thread activity or shared worktree changed since check");
-        // Sessions can outlive their run and can be shared across app threads.
-        const sessionRows = yield* sql<{ payload_json: string }>`
+              if (pendingCleanup.length > 0) return keep("thread deletion is still pending");
+            } else if (
+              latest.length !== 1 ||
+              latest[0]!.id !== thread.id ||
+              !storageCleanupThreadIdle(latest[0]!, now) ||
+              storageCleanupActivityAt(latest[0]!) !== storageCleanupActivityAt(thread) ||
+              !Equal.equals(latest[0]!.settledAt, thread.settledAt)
+            )
+              return keep("thread activity or shared worktree changed since check");
+            // Sessions can outlive their run and can be shared across app threads.
+            const sessionRows = yield* sql<{ payload_json: string }>`
           SELECT payload_json FROM orchestration_v2_projection_provider_sessions
           WHERE status != 'stopped'
         `;
-        const sessions = yield* Effect.forEach(sessionRows, (row) =>
-          decodeCleanupSession(row.payload_json),
+            const sessions = yield* Effect.forEach(sessionRows, (row) =>
+              decodeCleanupSession(row.payload_json),
+            );
+            // A stored session can stay ready after its runtime was released, for
+            // example once every thread detached; only a live one holds the worktree.
+            for (const session of sessions) {
+              const cwd = path.resolve(session.cwd);
+              if (
+                (cwd === worktreePath || inside(worktreePath, cwd)) &&
+                (yield* providerSessions.isLive(session.id))
+              )
+                return keep("provider session is still open");
+            }
+            const finalStatus = yield* git.statusDetailsLocal(worktreePath);
+            if (!finalStatus.isRepo || finalStatus.branch !== thread.branch)
+              return keep("repository or branch changed since check");
+            if (
+              (yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" })).commitSha !==
+              head.commitSha
+            )
+              return keep("commit changed since check");
+            const finalChanges = yield* localChangesReason(worktreePath, settings);
+            if (finalChanges !== null) return keep(finalChanges);
+            const current = resolveWorktreeCleanup(
+              yield* settingsService.getSettings,
+              thread.projectId,
+            );
+            if (
+              Object.keys(settings).some(
+                (key) =>
+                  current[key as keyof typeof settings] !== settings[key as keyof typeof settings],
+              )
+            )
+              return keep("settings changed since check");
+            // Clean only untracked files; Git must still refuse removal if a tracked
+            // edit arrives after our last status check.
+            if (settings.worktreeKeepWhen === "tracked-changes")
+              yield* cleanupGit(worktreePath, ["clean", "-ffdx"], "git clean");
+            yield* cleanupGit(
+              project.workspaceRoot,
+              ["-c", "status.showUntrackedFiles=normal", "worktree", "remove", worktreePath],
+              "git worktree remove",
+            );
+            entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
+            yield* gitManager.invalidateStatus(project.workspaceRoot);
+            // Preserve branch and path: ProviderTurnStartService recreates the checkout
+            // from that branch when the thread is resumed.
+            yield* Effect.logInfo("storage cleanup removed worktree", { threadId: thread.id });
+          }),
         );
-        // A stored session can stay ready after its runtime was released, for
-        // example once every thread detached; only a live one holds the worktree.
-        for (const session of sessions) {
-          const cwd = path.resolve(session.cwd);
-          if (
-            (cwd === worktreePath || inside(worktreePath, cwd)) &&
-            (yield* providerSessions.isLive(session.id))
-          )
-            return keep("provider session is still open");
-        }
-        const finalStatus = yield* git.statusDetailsLocal(worktreePath);
-        if (!finalStatus.isRepo || finalStatus.branch !== thread.branch)
-          return keep("repository or branch changed since check");
-        if (
-          (yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" })).commitSha !==
-          head.commitSha
-        )
-          return keep("commit changed since check");
-        const finalChanges = yield* localChangesReason(worktreePath, settings);
-        if (finalChanges !== null) return keep(finalChanges);
-        const current = resolveWorktreeCleanup(
-          yield* settingsService.getSettings,
-          thread.projectId,
-        );
-        if (
-          Object.keys(settings).some(
-            (key) =>
-              current[key as keyof typeof settings] !== settings[key as keyof typeof settings],
-          )
-        )
-          return keep("settings changed since check");
-        // Clean only untracked files; Git must still refuse removal if a tracked
-        // edit arrives after our last status check.
-        if (settings.worktreeKeepWhen === "tracked-changes")
-          yield* cleanupGit(worktreePath, ["clean", "-ffdx"], "git clean");
-        yield* cleanupGit(
-          project.workspaceRoot,
-          ["-c", "status.showUntrackedFiles=normal", "worktree", "remove", worktreePath],
-          "git worktree remove",
-        );
-        entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
-        yield* gitManager.invalidateStatus(project.workspaceRoot);
-        // Preserve branch and path: ProviderTurnStartService recreates the checkout
-        // from that branch when the thread is resumed.
-        yield* Effect.logInfo("storage cleanup removed worktree", { threadId: thread.id });
       }).pipe(
-        (effect) => withWorkspaceLease(worktreePath, effect),
         Effect.catch((error) =>
           Effect.gen(function* () {
             entries.push({

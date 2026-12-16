@@ -36,6 +36,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { projectEnvironment } from "../state/projects";
+import { readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { linkedPullRequestDetailAtom } from "../state/pullRequests";
 import { environmentSnapshotAtom } from "../state/shell";
 import { threadEnvironment } from "../state/threads";
@@ -278,6 +279,17 @@ export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
     projectId: thread.projectId,
   });
   return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
+}
+
+/** An active, non-subagent thread whose server and connection allow moving it to another workspace. */
+export function canMoveThreadWorkspace(threadRef: ScopedThreadRef): boolean {
+  const thread = readThreadShell(threadRef);
+  return (
+    thread !== null &&
+    thread.archivedAt == null &&
+    thread.lineage.relationshipToParent !== "subagent" &&
+    readCanMoveThreadWorkspace(threadRef.environmentId)
+  );
 }
 
 /** Tag menu state: the tags worth offering (hidden-tag settings plus any in use) and this thread's. */

@@ -20,6 +20,7 @@ describe("resolveSnoozePresets", () => {
       "at:today:18:00",
       "at:tomorrow:09:00",
       "at:monday:09:00",
+      "indefinite",
     ]);
     const threeHours = presets.find((preset) => preset.id === "after:180");
     expect(new Date(threeHours!.snoozedUntil).getHours()).toBe(13);
@@ -36,7 +37,7 @@ describe("resolveSnoozePresets", () => {
       resolveSnoozePresets(localDate(2026, 4, 8, 21), "locale", environmentId).map(
         (preset) => preset.id,
       ),
-    ).toEqual(["after:60", "after:180", "at:tomorrow:09:00", "at:monday:09:00"]);
+    ).toEqual(["after:60", "after:180", "at:tomorrow:09:00", "at:monday:09:00", "indefinite"]);
   });
 
   it("formats preset times with the selected clock preference", () => {

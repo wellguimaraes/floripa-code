@@ -61,6 +61,12 @@ export function useAvailableSettingsSearchItems(scopeSearch: SettingsScopeSearch
         hasThreadAutoSettlement:
           getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0,
         managedTunnelActive,
+        // Any machine that offers it; the row then shows for a scope where all selected ones do.
+        hasFastWorktreeCheckoutEnvironment: environments.some(
+          (environment) =>
+            environment.connection.phase === "connected" &&
+            environment.serverConfig?.environment.capabilities.fastWorktreeCheckout === true,
+        ),
       }),
     [
       managedTunnelActive,

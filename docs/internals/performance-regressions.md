@@ -77,6 +77,15 @@ rejects active runs and pending requests, and checks background work using the s
 the shell. It does not load archived histories, fork ancestry, transcript counts, or provider
 sessions. The orchestrator still validates the current thread before applying settlement.
 
+Command decisions and MCP calls read a thread through `ProjectionStore.getThreadRecords` filters
+that keep the read bounded on long threads: `omitSettledLeafNodes`, `contextTransferStatuses`,
+`runStatuses`, and id lists for runs, subagents, nodes and messages. Several of these reads are
+partial or expression indexes (migrations 066 to 070) that only apply while the query spells the
+same predicate; the tests in `ProjectionStore.test.ts` assert the query plans. A message's first
+item ordinal is read through an index on `$.messageId` (migration 068), and is skipped when the
+loaded items already hold every user item. Shell thread rows read item counts from a per-run
+counter table that triggers keep exact (migrations 071 and 072) instead of walking a thread's items.
+
 Read receipts use `ProjectionStore.getThread` to load only canonical thread metadata. A visit
 advances `lastVisitedAt` monotonically without changing `updatedAt` or decoding history. Shell
 queries use a covering thread/run index for item counts and a partial index for nonterminal

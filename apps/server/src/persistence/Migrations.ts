@@ -79,6 +79,13 @@ import Migration0062 from "./Migrations/062_ProjectionProjectsPinArchive.ts";
 import Migration0063 from "./Migrations/063_WebhookDedupe.ts";
 import Migration0064 from "./Migrations/064_ScheduledTaskThreadMode.ts";
 import Migration0065 from "./Migrations/065_ThreadMessageSearch.ts";
+import Migration0066 from "./Migrations/066_CommandReadIndexes.ts";
+import Migration0067 from "./Migrations/067_TurnItemTypeStatusIndex.ts";
+import Migration0068 from "./Migrations/068_TurnItemMessageOrdinalIndex.ts";
+import Migration0069 from "./Migrations/069_TurnStartReadIndexes.ts";
+import Migration0070 from "./Migrations/070_LastExecutedRunIndex.ts";
+import Migration0071 from "./Migrations/071_TurnItemCounts.ts";
+import Migration0072 from "./Migrations/072_ThreadItemCounts.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -158,6 +165,13 @@ export const migrationEntries = [
   [63, "WebhookDedupe", Migration0063],
   [64, "ScheduledTaskThreadMode", Migration0064],
   [65, "ThreadMessageSearch", Migration0065],
+  [66, "CommandReadIndexes", Migration0066],
+  [67, "TurnItemTypeStatusIndex", Migration0067],
+  [68, "TurnItemMessageOrdinalIndex", Migration0068],
+  [69, "TurnStartReadIndexes", Migration0069],
+  [70, "LastExecutedRunIndex", Migration0070],
+  [71, "TurnItemCounts", Migration0071],
+  [72, "ThreadItemCounts", Migration0072],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

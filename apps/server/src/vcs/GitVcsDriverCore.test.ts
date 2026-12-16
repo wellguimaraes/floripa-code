@@ -152,6 +152,26 @@ const initRepoWithCommit = (
     return { initialBranch };
   });
 
+// For tests that build their own driver (which needs ServerConfig) next to the shared one.
+const layerTestWithServerConfig = Layer.mergeAll(
+  layerTest,
+  layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer)),
+);
+
+// Builds a driver that records the arguments of every Git command it spawns.
+const withRecordedGitArgs = Effect.fn("withRecordedGitArgs")(function* () {
+  const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const spawned: Array<ReadonlyArray<string>> = [];
+  const recording = ChildProcessSpawner.make((command) => {
+    if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
+    return delegate.spawn(command);
+  });
+  const driver = yield* makeGitVcsDriverCore().pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recording),
+  );
+  return { driver, spawned };
+});
+
 it.effect("bounds Git bursts across drivers without timing out queued commands", () =>
   Effect.gen(function* () {
     const gate = yield* Deferred.make<void>();
@@ -204,6 +224,52 @@ it.effect("bounds Git bursts across drivers without timing out queued commands",
     );
     assert.equal(duration.count, 16);
     assert.equal(duration.sum, 16_000);
+  }).pipe(Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
+);
+
+it.effect("runs background Git in its own lane so user commands never queue behind it", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>();
+    const starts = yield* Queue.unbounded<string>();
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        yield* Queue.offer(
+          starts,
+          ChildProcess.isStandardCommand(command) ? String(command.args[0]) : "",
+        );
+        return ChildProcessSpawner.makeHandle({
+          ...makeSuccessfulHandle("ok"),
+          exitCode: Deferred.await(gate).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+        });
+      }),
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const run = (args: ReadonlyArray<string>) =>
+      driver.execute({ operation: "test.gitLane", cwd: "/repo", args: [...args] });
+    const background = yield* Effect.forEach(
+      Array.from({ length: 12 }),
+      () => run(["background"]),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
+    const foreground = yield* Effect.forEach(Array.from({ length: 4 }), () => run(["foreground"]), {
+      concurrency: "unbounded",
+    }).pipe(Effect.forkChild);
+
+    yield* TestClock.adjust("2 seconds");
+    const started = yield* Queue.takeAll(starts);
+    assert.deepStrictEqual([...started].toSorted(), [
+      "background",
+      "background",
+      "foreground",
+      "foreground",
+      "foreground",
+      "foreground",
+    ]);
+    yield* Deferred.succeed(gate, undefined);
+    assert.equal((yield* Fiber.join(background)).length, 12);
+    assert.equal((yield* Fiber.join(foreground)).length, 4);
   }).pipe(Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
 );
 
@@ -540,8 +606,50 @@ describe("pull output beyond the output cap", () => {
     yield* git(updater, ["add", "remote.txt"]);
     yield* git(updater, ["commit", "-m", "remote commit"]);
     yield* git(updater, ["push", "origin", initialBranch]);
-    return { cwd, remoteHead: yield* git(updater, ["rev-parse", "HEAD"]) };
+    return { cwd, remote, initialBranch, remoteHead: yield* git(updater, ["rev-parse", "HEAD"]) };
   });
+
+  it.effect("does not scan the working tree to pull", () =>
+    Effect.gen(function* () {
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      const { driver, spawned } = yield* withRecordedGitArgs();
+
+      const result = yield* driver.pullCurrentBranch(cwd);
+
+      assert.deepEqual(result, {
+        status: "pulled",
+        refName: initialBranch,
+        upstreamRef: `origin/${initialBranch}`,
+      });
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+      // The status broadcast after a pull re-reads the working tree for the UI.
+      assert.deepEqual(
+        spawned.filter((args) => args.includes("status") || args.includes("--numstat")),
+        [],
+      );
+    }).pipe(Effect.provide(layerTestWithServerConfig)),
+  );
+
+  it.effect("pulls into an unborn branch that tracks an unfetched upstream", () =>
+    Effect.gen(function* () {
+      const { remote, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      const cwd = yield* makeTmpDir();
+      yield* git(cwd, ["init", "--initial-branch", initialBranch]);
+      yield* git(cwd, ["remote", "add", "origin", remote]);
+      yield* git(cwd, ["config", `branch.${initialBranch}.remote`, "origin"]);
+      yield* git(cwd, ["config", `branch.${initialBranch}.merge`, `refs/heads/${initialBranch}`]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+
+      const result = yield* driver.pullCurrentBranch(cwd);
+
+      assert.deepEqual(result, {
+        status: "pulled",
+        refName: initialBranch,
+        upstreamRef: `origin/${initialBranch}`,
+      });
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+    }).pipe(Effect.provide(layerTest)),
+  );
 
   it.effect.each(["stdout", "stderr"] as const)(
     "reports a fast-forward whose %s passes the cap as pulled",
@@ -582,6 +690,50 @@ describe("pull output beyond the output cap", () => {
     ).pipe(Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
   );
 });
+
+it.effect("superseded ref snapshots of one repository do not evict another's", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const quietRepo = yield* makeTmpDir();
+      const quietRepoRealPath = NodeFS.realpathSync.native(quietRepo);
+      const quietRepoScans = yield* Ref.make(0);
+      const countingSpawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("for-each-ref") &&
+            command.args.includes("refs/remotes") &&
+            NodeFS.realpathSync.native(String(command.options.cwd)).startsWith(quietRepoRealPath)
+          ) {
+            yield* Ref.update(quietRepoScans, (count) => count + 1);
+          }
+          return yield* delegate.spawn(command);
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, countingSpawner),
+      );
+      const busyRepo = yield* makeTmpDir();
+      yield* initRepoWithCommit(quietRepo).pipe(
+        Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
+      );
+      yield* initRepoWithCommit(busyRepo).pipe(
+        Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
+      );
+
+      yield* driver.listRefs({ cwd: quietRepo });
+      // More epochs than the snapshot cache holds.
+      for (let index = 0; index < 70; index++) {
+        yield* driver.createRef({ cwd: busyRepo, refName: `busy-${index}` });
+        yield* driver.listRefs({ cwd: busyRepo });
+      }
+      yield* driver.listRefs({ cwd: quietRepo });
+
+      assert.equal(yield* Ref.get(quietRepoScans), 1);
+    }),
+  ).pipe(Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
+);
 
 it.effect("retries an in-flight ref snapshot invalidated by a mutation", () =>
   Effect.scoped(
@@ -907,6 +1059,101 @@ it.effect("backs off and logs failed fetch attempts across linked worktrees", ()
       assert.lengthOf(warnings, 3);
     }),
   ).pipe(Effect.provide(layerServerConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
+);
+
+it.effect("a remote status poll reads the upstream and remote names once", () =>
+  Effect.gen(function* () {
+    const { driver, spawned } = yield* withRecordedGitArgs();
+    const cwd = yield* makeTmpDir();
+    const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+    const { initialBranch } = yield* initRepoWithCommit(cwd);
+    yield* git(remote, ["init", "--bare"]);
+    yield* git(cwd, ["remote", "add", "origin", remote]);
+    yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+
+    const status = yield* driver.statusDetailsRemote(cwd);
+
+    assert.equal(status.upstreamRef, `origin/${initialBranch}`);
+    assert.lengthOf(
+      spawned.filter((args) => args.includes("@{upstream}")),
+      1,
+    );
+    assert.lengthOf(
+      spawned.filter((args) => args.length === 1 && args[0] === "remote"),
+      1,
+    );
+  }).pipe(Effect.provide(layerTestWithServerConfig)),
+);
+
+it.effect("remote status of a repository without remotes skips remote lookups", () =>
+  Effect.gen(function* () {
+    const { driver, spawned } = yield* withRecordedGitArgs();
+    const cwd = yield* makeTmpDir();
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["checkout", "-b", "feature/local-only"]);
+
+    const status = yield* driver.statusDetailsRemote(cwd);
+
+    assert.isFalse(status.hasPrimaryRemote);
+    assert.deepStrictEqual(
+      spawned.filter((args) => /remote get-url|refs\/remotes/.test(args.join(" "))),
+      [],
+    );
+
+    const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+    yield* git(remote, ["init", "--bare"]);
+    yield* git(cwd, ["remote", "add", "origin", remote]);
+    assert.isTrue((yield* driver.statusDetailsRemote(cwd)).hasPrimaryRemote);
+  }).pipe(Effect.provide(layerTestWithServerConfig)),
+);
+
+it.effect("picks a free branch suffix from one branch listing", () =>
+  Effect.gen(function* () {
+    const { driver, spawned } = yield* withRecordedGitArgs();
+    const cwd = yield* makeTmpDir();
+    const { initialBranch } = yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["branch", "topic"]);
+    yield* git(cwd, ["branch", "topic-1"]);
+
+    const renamed = yield* driver.renameBranch({
+      cwd,
+      oldBranch: initialBranch,
+      newBranch: "topic",
+    });
+
+    assert.equal(renamed.branch, "topic-2");
+    // No per-candidate `show-ref` probes.
+    assert.deepStrictEqual(
+      spawned.filter((args) => args.some((arg) => arg.startsWith("refs/heads/topic"))),
+      [],
+    );
+  }).pipe(Effect.provide(layerTestWithServerConfig)),
+);
+
+it.effect("refuses exhausted automatic branch suffixes without changing branches", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    const { initialBranch } = yield* initRepoWithCommit(cwd);
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const oid = yield* git(cwd, ["rev-parse", "HEAD"]);
+    for (let index = 0; index <= 100; index += 1) {
+      yield* git(cwd, [
+        "update-ref",
+        `refs/heads/${index === 0 ? "topic" : `topic-${index}`}`,
+        oid,
+      ]);
+    }
+
+    const result = yield* driver
+      .renameBranch({ cwd, oldBranch: initialBranch, newBranch: "topic" })
+      .pipe(Effect.result);
+
+    assert.isTrue(Result.isFailure(result));
+    if (Result.isFailure(result)) {
+      assert.include(result.failure.detail, "Could not find an available branch name");
+    }
+    assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each([

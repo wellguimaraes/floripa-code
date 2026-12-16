@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
 
-import type { ComposerFileAttachment } from "../../composerDraftStore";
+import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import {
   wrapExpandedImageIndex,
   attachVideoThumbnail,
@@ -99,6 +99,56 @@ describe("buildExpandedImagePreview", () => {
     });
     expect(preview?.images[0]?.src).toMatch(/^blob:/);
     URL.revokeObjectURL(preview?.images[0]?.src ?? "");
+  });
+
+  describe("draft images", () => {
+    const image = (name: string, mimeType: string, source?: ComposerImageAttachment["source"]) => {
+      const file = new File([new Uint8Array([1])], name, { type: mimeType });
+      return {
+        type: "image",
+        id: name,
+        name,
+        mimeType,
+        sizeBytes: file.size,
+        previewUrl: `blob:${name}`,
+        file,
+        ...(source ? { source } : {}),
+      } satisfies ComposerImageAttachment;
+    };
+    const snapShot = {
+      kind: "snap-shot",
+      capturedAt: "2026-01-01T00:00:00.000Z",
+      appName: "Finder",
+      windowTitle: "Downloads",
+    } as const;
+
+    it("offers drawing only for images the draft can rewrite", async () => {
+      const save = vi.fn(async () => null);
+      const png = image("shot.png", "image/png");
+      const heic = image("photo.heic", "image/heic");
+
+      const drawable = buildExpandedImagePreview([png, heic], png.id, undefined, save);
+      expect(drawable?.images[0]?.edit).toMatchObject({ name: "shot.png", mimeType: "image/png" });
+      // A HEIC draft keeps its original bytes: the browser cannot decode it to paint on.
+      expect(drawable?.images[1]?.edit).toBeUndefined();
+      // Without a save callback there is nowhere to put the drawing.
+      expect(buildExpandedImagePreview([png], png.id)?.images[0]?.edit).toBeUndefined();
+
+      const edited = new File([new Uint8Array([2])], "shot.png", { type: "image/png" });
+      await drawable?.images[0]?.edit?.save(edited);
+      expect(save).toHaveBeenCalledWith("shot.png", edited);
+    });
+
+    it("offers snapshot copying only for snapshots", async () => {
+      const copy = vi.fn(async () => undefined);
+      const snap = image("snap.png", "image/png", snapShot);
+      const plain = image("plain.png", "image/png");
+
+      const preview = buildExpandedImagePreview([snap, plain], snap.id, copy);
+      await preview?.images[0]?.onCopySnapshot?.();
+      expect(copy).toHaveBeenCalledWith("snap.png");
+      expect(preview?.images[1]?.onCopySnapshot).toBeUndefined();
+    });
   });
 
   it("releases a video thumbnail URL when detached", async () => {

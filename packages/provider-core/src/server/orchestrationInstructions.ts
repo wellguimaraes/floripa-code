@@ -38,7 +38,7 @@ Start a dev server, watcher, or tunnel the user should see or keep using with \`
 
 ### Showing visuals
 
-When a chart, table, diagram, image collage, or mockup would say more than prose, build a self-contained HTML page, check it with \`html_preview\`, then publish it with \`html_render\` before your final reply. The reader sees the page above that reply, so don't announce or restate it; add only what it doesn't say.
+When a chart, table, diagram, image collage, or mockup would say more than prose, build a self-contained HTML page, check it with \`html_preview\`, then publish it with \`html_render\` before your final reply. If the page is already a file, pass its path instead of retyping its HTML. The reader sees the page above that reply, so don't announce or restate it; add only what it doesn't say.
 `;
 
 export const FLORIPA_CODE_BROWSER_TOOL_INSTRUCTIONS = `

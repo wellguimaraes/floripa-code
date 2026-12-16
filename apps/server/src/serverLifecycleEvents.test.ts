@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import { assertTrue } from "@effect/vitest/utils";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -19,6 +20,8 @@ it.effect(
         capabilities: { repositoryIdentity: true },
       };
 
+      const awaitReady = yield* lifecycleEvents.awaitReady.pipe(Effect.forkChild);
+
       const welcome = yield* lifecycleEvents
         .publish({
           version: 1,
@@ -32,6 +35,8 @@ it.effect(
         .pipe(Effect.timeoutOption("50 millis"));
       assertTrue(Option.isSome(welcome));
       assert.equal(welcome.value.sequence, 1);
+      yield* Effect.yieldNow;
+      assert.isUndefined(awaitReady.pollUnsafe());
 
       const ready = yield* lifecycleEvents
         .publish({
@@ -45,6 +50,7 @@ it.effect(
         .pipe(Effect.timeoutOption("50 millis"));
       assertTrue(Option.isSome(ready));
       assert.equal(ready.value.sequence, 2);
+      yield* Fiber.join(awaitReady);
 
       yield* lifecycleEvents.publish({
         version: 1,

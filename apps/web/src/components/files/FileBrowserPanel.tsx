@@ -6,6 +6,7 @@ import type {
 import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ChevronsDownUp, ChevronsUpDown } from "lucide";
 import { SearchIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -23,6 +24,7 @@ import { readLocalApi } from "~/localApi";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import { PIERRE_TREE_UNSAFE_CSS, pierreTreeStyle } from "~/pierre-tree-theme";
 
+import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import { areAllDirectoriesExpanded, setAllDirectoriesExpanded } from "./fileTreeExpansion";
 import { buildFileTreePathUpdates } from "./fileTreePathReconciliation";
@@ -38,6 +40,8 @@ interface FileBrowserPanelProps {
   /** Bumped when the same path should be revealed again (e.g. re-opened from search). */
   selectedPathRevealId: number;
   onOpenFile: (relativePath: string) => void;
+  /** Opens a markdown file rendered rather than as source. */
+  onOpenFilePreview?: (relativePath: string) => void;
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
 }
@@ -107,6 +111,7 @@ export default function FileBrowserPanel({
   selectedPath,
   selectedPathRevealId,
   onOpenFile,
+  onOpenFilePreview,
   onRefreshSelectedFile,
   workspaceMutationId,
 }: FileBrowserPanelProps) {
@@ -186,10 +191,17 @@ export default function FileBrowserPanel({
       : { x: anchorRect.left, y: anchorRect.bottom };
     const fileTarget = { environmentId, filePath: relativePath, workspaceRoot: cwd };
     const fileMenuItems = fileContextMenu.buildItems(fileTarget);
+    const canOpenPreview =
+      onOpenFilePreview !== undefined &&
+      entryKindsRef.current.get(relativePath) === "file" &&
+      isMarkdownPreviewFile(relativePath);
     try {
       const clicked = await api.contextMenu.show(
         [
+          ...(canOpenPreview ? [{ id: "open-preview", label: "Open preview" }] : []),
           ...fileMenuItems,
+          { id: "copy-path", label: "Copy path" },
+          { id: "copy-relative-path", label: "Copy relative path" },
           { id: "copy-mention", label: "Copy mention" },
           { id: "add-to-chat", label: "Add to chat" },
         ],
@@ -204,14 +216,32 @@ export default function FileBrowserPanel({
         await fileContextMenu.activate(clicked as FileContextMenuAction, fileTarget);
         return;
       }
-      if (clicked === "copy-mention") {
+      if (clicked === "open-preview") {
+        onOpenFilePreview?.(relativePath);
+        return;
+      }
+      if (
+        clicked === "copy-path" ||
+        clicked === "copy-relative-path" ||
+        clicked === "copy-mention"
+      ) {
+        const copyingMention = clicked === "copy-mention";
+        const text = copyingMention
+          ? mention
+          : clicked === "copy-path"
+            ? resolvePathLinkTarget(relativePath, cwd)
+            : relativePath;
         try {
-          await writeTextToClipboard(mention);
-          toastManager.add({ type: "success", title: "Mention copied", description: relativePath });
+          await writeTextToClipboard(text);
+          toastManager.add({
+            type: "success",
+            title: copyingMention ? "Mention copied" : "Path copied",
+            description: copyingMention ? relativePath : text,
+          });
         } catch (error) {
           toastManager.add({
             type: "error",
-            title: "Failed to copy mention",
+            title: copyingMention ? "Failed to copy mention" : "Failed to copy path",
             description: error instanceof Error ? error.message : "An error occurred.",
           });
         }

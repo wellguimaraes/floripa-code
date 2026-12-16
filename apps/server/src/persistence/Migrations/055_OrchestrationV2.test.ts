@@ -13,7 +13,7 @@ layer("055_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 65 }, (_, index) => index + 1),
+        Array.from({ length: 72 }, (_, index) => index + 1),
       );
     }),
   );
@@ -37,6 +37,13 @@ layer("055_OrchestrationV2", (it) => {
         [63, "WebhookDedupe"],
         [64, "ScheduledTaskThreadMode"],
         [65, "ThreadMessageSearch"],
+        [66, "CommandReadIndexes"],
+        [67, "TurnItemTypeStatusIndex"],
+        [68, "TurnItemMessageOrdinalIndex"],
+        [69, "TurnStartReadIndexes"],
+        [70, "LastExecutedRunIndex"],
+        [71, "TurnItemCounts"],
+        [72, "ThreadItemCounts"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -68,6 +75,13 @@ layer("055_OrchestrationV2", (it) => {
         { migration_id: 63, name: "WebhookDedupe" },
         { migration_id: 64, name: "ScheduledTaskThreadMode" },
         { migration_id: 65, name: "ThreadMessageSearch" },
+        { migration_id: 66, name: "CommandReadIndexes" },
+        { migration_id: 67, name: "TurnItemTypeStatusIndex" },
+        { migration_id: 68, name: "TurnItemMessageOrdinalIndex" },
+        { migration_id: 69, name: "TurnStartReadIndexes" },
+        { migration_id: 70, name: "LastExecutedRunIndex" },
+        { migration_id: 71, name: "TurnItemCounts" },
+        { migration_id: 72, name: "ThreadItemCounts" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

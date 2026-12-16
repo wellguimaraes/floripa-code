@@ -34,7 +34,7 @@ import {
   latestExecutedRun,
   latestRootProviderFailure,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
+import type { PreviewSessionSnapshot, UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import {
   collectProviderUsageLimits,
   hasProviderUsageLimits,
@@ -89,6 +89,7 @@ import {
   RuntimeMode,
   TerminalOpenInput,
   type WorktreeSetupSnapshot,
+  missingWorkspacePath,
 } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -98,7 +99,11 @@ import {
 } from "@t3tools/client-runtime/errors";
 import { readPastedComposerContext } from "./composerInlineTokenPaste";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
-import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  effectiveSnoozed,
+  isIndefiniteSnooze,
+  threadWokeAt,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { declinePendingApprovals } from "@t3tools/client-runtime/state/thread-requests";
 import { useAcknowledgeThreadWoke, useThreadActions } from "../hooks/useThreadActions";
 import { useArchiveThreadWithConfirm } from "../hooks/useThreadActionMenu";
@@ -373,6 +378,7 @@ import {
   getComposerPromptInjectionState,
   getComposerProviderState,
 } from "./chat/composerProviderState";
+import { cycleThreadTerminal } from "../lib/cycleThreadTerminal";
 import { confirmTerminalClose, isTerminalCloseConfirmPending } from "../lib/terminalCloseConfirm";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isRightPanelFocused } from "../lib/rightPanelFocus";
@@ -431,6 +437,9 @@ import { isWorktreeScopeShared } from "../terminalPanel";
 import type { KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useEnvironmentQuery } from "../state/query";
+import { filesystemEnvironment } from "../state/filesystem";
+import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
+import { missingWorkspaceBannerItem } from "./chat/ThreadWorkspaceDialog";
 import { useEnvironmentScope } from "~/state/session";
 import {
   environmentServerConfigsAtom,
@@ -602,7 +611,9 @@ import { useComposerHandleContext } from "../composerHandleContext";
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
+  readAttachmentUpload,
   releaseDraftAttachments,
+  retryAttachmentUpload,
   startAttachmentUpload,
 } from "../lib/attachmentUploadQueue";
 import { sanitizeThreadErrorMessage } from "~/rpc/transportError";
@@ -1885,11 +1896,15 @@ export default function ChatView(props: ChatViewProps) {
     widthStorageKey: `floripacode:preview-panel-width:${activeThreadKey}`,
   });
   const activeThreadShell = useThreadShell(isServerThread ? activeThreadRef : null);
+  // The composer's missing-workspace notice replaces the raw failure text.
+  const missingWorkspaceFailurePath = missingWorkspacePath(serverRuntime?.lastError);
   const timelineThreadError =
-    serverRuntime?.status === "failed" &&
-    serverRuntime.lastErrorClass === "usage_limit" &&
-    activeThreadShell?.latestRun &&
-    visibleThreadError === serverRuntime.lastError
+    visibleThreadError === (serverRuntime?.lastError ?? null) &&
+    visibleThreadError !== null &&
+    ((serverRuntime?.status === "failed" &&
+      serverRuntime.lastErrorClass === "usage_limit" &&
+      activeThreadShell?.latestRun) ||
+      missingWorkspaceFailurePath !== undefined)
       ? null
       : visibleThreadError;
 
@@ -2168,6 +2183,60 @@ export default function ChatView(props: ChatViewProps) {
         : activeProjectClone.phase === "done"
           ? null
           : "Repository not cloned";
+  // A failed turn names the folder it could not open. While that is still the thread's folder
+  // and it is still gone, sending waits for the user to restore or replace it.
+  const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
+  const workspacePath = activeThreadShell?.worktreePath ?? activeProject?.workspaceRoot;
+  const workspaceFailed =
+    isServerThread && workspacePath !== undefined && missingWorkspaceFailurePath === workspacePath;
+  const workspaceRecovery = useEnvironmentQuery(
+    workspaceFailed
+      ? filesystemEnvironment.browse({
+          environmentId,
+          input: {
+            limit: 1,
+            partialPath: /[\\/]$/.test(workspacePath) ? workspacePath : `${workspacePath}/`,
+          },
+        })
+      : null,
+  );
+  // Listing the folder succeeds only when it exists. A failed check that is not "no such folder",
+  // such as a connection without filesystem read, must not block sending.
+  const workspaceRecoveryFailure = workspaceRecovery.failure as { readonly _tag?: string } | null;
+  const missingWorkspace =
+    workspaceFailed && !workspaceRecovery.isSuccess
+      ? workspaceRecovery.error === null ||
+        workspaceRecoveryFailure?._tag === "FilesystemBrowseError"
+        ? {
+            path: workspacePath,
+            changeProject: activeThreadShell?.worktreePath == null,
+            canMove:
+              canMoveWorkspace &&
+              canOperateThread &&
+              activeThreadShell?.archivedAt == null &&
+              activeThreadShell?.lineage.relationshipToParent !== "subagent",
+          }
+        : null
+      : null;
+  const missingWorkspaceBanner = useMemo<ComposerBannerStackItem | null>(
+    () =>
+      missingWorkspace === null || activeThreadRef === null
+        ? null
+        : missingWorkspaceBannerItem({
+            thread: activeThreadRef,
+            ...missingWorkspace,
+            checking: workspaceRecovery.isPending,
+            onCheck: workspaceRecovery.refresh,
+          }),
+    [
+      activeThreadRef,
+      missingWorkspace?.path,
+      missingWorkspace?.changeProject,
+      missingWorkspace?.canMove,
+      workspaceRecovery.isPending,
+      workspaceRecovery.refresh,
+    ],
+  );
   const projectCloneBannerItem = useMemo<ComposerBannerStackItem | null>(() => {
     if (!activeProjectClone || !activeProjectRef || activeProjectClone.phase === "done") {
       return null;
@@ -4419,6 +4488,8 @@ export default function ChatView(props: ChatViewProps) {
         ...(canReuseBaseTerminal ? {} : { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS }),
         // The server types it once the shell is open, and can run it again on reopen.
         command: script.command,
+        // Sent either way, so a reused terminal drops an earlier action's choice.
+        stopOnSettle: script.stopOnSettle ?? false,
       };
 
       setTerminalLaunches((current) =>
@@ -4811,12 +4882,13 @@ export default function ChatView(props: ChatViewProps) {
     AuthPreviewOperateScope,
   );
   const createBrowserSurface = useCallback(
-    (profileId?: string) => {
+    (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
       if (!activeThreadRef || !canOperatePreview) return;
       void addBrowserSurface({
         threadRef: activeThreadRef,
         openPreview,
         ...(profileId === undefined ? {} : { profileId }),
+        ...(duplicateFrom === undefined ? {} : { duplicateFrom }),
       }).then((result) => {
         if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
         const error = squashAtomCommandFailure(result);
@@ -4832,6 +4904,14 @@ export default function ChatView(props: ChatViewProps) {
       });
     },
     [activeThreadRef, canOperatePreview, openPreview],
+  );
+  const duplicateBrowserSurface = useCallback(
+    (surface: RightPanelSurface) => {
+      if (surface.kind !== "preview" || !surface.resourceId) return;
+      const snapshot = activePreviewState.sessions[surface.resourceId];
+      if (snapshot) createBrowserSurface(undefined, snapshot);
+    },
+    [activePreviewState.sessions, createBrowserSurface],
   );
   // With no browser tab yet, a Browser entry point shows the launcher; from the launcher
   // itself, or once a tab exists, it adds a blank tab.
@@ -7230,7 +7310,7 @@ export default function ChatView(props: ChatViewProps) {
       <ThreadStatusLine
         icon={<AlarmClockIcon />}
         label={
-          activeThreadShell?.snoozedUntil
+          activeThreadShell?.snoozedUntil && !isIndefiniteSnooze(activeThreadShell.snoozedUntil)
             ? `Snoozed, ${formatRelativeTimeUntilLabel(activeThreadShell.snoozedUntil)}`
             : "Snoozed"
         }
@@ -7307,7 +7387,7 @@ export default function ChatView(props: ChatViewProps) {
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0 ||
     showPlanFollowUpPrompt;
-  const compactDisabled = compactThreadUnavailable;
+  const compactDisabled = compactThreadUnavailable || missingWorkspace !== null;
   const compactDisabledReason = compactDisabled
     ? !canOperateThread
       ? "This connection cannot change threads."
@@ -7476,6 +7556,7 @@ export default function ChatView(props: ChatViewProps) {
     // The user asked for this one, so it leads the notice tier instead of trailing it.
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
+    const missingWorkspaceItems = missingWorkspaceBanner === null ? [] : [missingWorkspaceBanner];
     // An approval's feedback goes to that approval; the armed session waits for the next message.
     const freshSessionItems =
       freshSessionAvailable && freshSessionArmed && activePendingApproval === null
@@ -7488,6 +7569,7 @@ export default function ChatView(props: ChatViewProps) {
         ...limitRecoveryItems,
         ...usageLimitsItems,
         ...projectCloneItems,
+        ...missingWorkspaceItems,
         ...freshSessionItems,
         ...systemComposerBannerItems,
       ];
@@ -7498,6 +7580,7 @@ export default function ChatView(props: ChatViewProps) {
       ...limitRecoveryItems,
       ...usageLimitsItems,
       ...projectCloneItems,
+      ...missingWorkspaceItems,
       ...freshSessionItems,
       ...systemComposerBannerItems,
       {
@@ -7552,6 +7635,7 @@ export default function ChatView(props: ChatViewProps) {
     isRestoringThreadBranch,
     localCheckoutBranchMismatch,
     projectCloneBannerItem,
+    missingWorkspaceBanner,
     showBranchMismatchBanner,
     systemComposerBannerItems,
     usageLimitsBanner,
@@ -7607,10 +7691,25 @@ export default function ChatView(props: ChatViewProps) {
       composerFocus: document.activeElement?.getAttribute("data-testid") === "composer-editor",
       draftThreadRoute: routeKind === "draft",
       turnRunning: phase === "running",
+      // A queued-message edit or a question's answer owns the composer even when its text is empty.
+      composerEmpty:
+        editingQueuedRun === null &&
+        pendingUserInputs.length === 0 &&
+        !composerHasNonPromptContent &&
+        promptRef.current.trim().length === 0,
       isWeb: !isElectron,
       isDesktop: isElectron,
     }),
-    [composerRef, previewPanelOpen, terminalPanelOpen, routeKind, phase],
+    [
+      composerRef,
+      previewPanelOpen,
+      terminalPanelOpen,
+      routeKind,
+      phase,
+      editingQueuedRun,
+      pendingUserInputs,
+      composerHasNonPromptContent,
+    ],
   );
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
@@ -7827,6 +7926,17 @@ export default function ChatView(props: ChatViewProps) {
         event.stopPropagation();
         if (activeRightPanelSurface?.kind !== "terminal") return;
         requestClosePanelTerminal(activeRightPanelSurface.activeTerminalId);
+        return;
+      }
+
+      if (command === "terminal.previous" || command === "terminal.next") {
+        if (terminalFocusOwner === null) return;
+        // A focused terminal swallows the chord even with one terminal, so the shell never reads it.
+        event.preventDefault();
+        event.stopPropagation();
+        if (activeThreadRef) {
+          cycleThreadTerminal(activeThreadRef, command === "terminal.next" ? "next" : "previous");
+        }
         return;
       }
 
@@ -8366,6 +8476,7 @@ export default function ChatView(props: ChatViewProps) {
   const onResume = async () => {
     if (
       !activeThread ||
+      missingWorkspace !== null ||
       (resumableRunId === null && !hasHeldQueuedRuns) ||
       isSendBusy ||
       isResuming ||
@@ -8502,6 +8613,9 @@ export default function ChatView(props: ChatViewProps) {
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       !activeThread ||
+      // Saving a queued edit is fine; steering or restarting with it starts a turn.
+      (missingWorkspace !== null &&
+        (editingQueuedRun === null || dispatchMode === "steer" || dispatchMode === "restart")) ||
       isSendBusy ||
       isConnecting ||
       isRevertingCheckpoint ||
@@ -9112,25 +9226,18 @@ export default function ChatView(props: ChatViewProps) {
       composerFilesSnapshot.length > 0
         ? attachmentCapabilitiesBeforeUpload.supportsAttachmentUploads
         : supportsAttachmentUploads;
-    if (turnUsesAttachmentUploads && composerAttachmentsSnapshot.length > 0) {
+    // Uploads finish after the message shows as sending; the turn starts once they land.
+    if (turnUsesAttachmentUploads) {
       for (const attachment of composerAttachmentsSnapshot) {
-        startAttachmentUpload({
+        const upload =
+          readAttachmentUpload(attachment.id)?.status === "failed"
+            ? retryAttachmentUpload
+            : startAttachmentUpload;
+        upload({
           environmentId,
           image: attachment,
           draftTarget: composerDraftTarget,
         });
-      }
-      await awaitAttachmentUploads(composerAttachmentsSnapshot.map((attachment) => attachment.id));
-      const attachmentCapabilitiesAfterUpload = readLiveAttachmentCapabilities();
-      if (attachmentCapabilitiesAfterUpload.fileBlockReason !== null) {
-        sendInFlightRef.current = false;
-        setThreadError(threadIdForSend, attachmentCapabilitiesAfterUpload.fileBlockReason);
-        return;
-      }
-      if (getUploadedAttachments({ environmentId, images: composerAttachmentsSnapshot }) === null) {
-        sendInFlightRef.current = false;
-        setThreadError(threadIdForSend, "Retry or remove failed uploads before sending.");
-        return;
       }
     }
 
@@ -9175,6 +9282,27 @@ export default function ChatView(props: ChatViewProps) {
         currentThreadKey === activeThreadKey ? null : currentThreadKey,
       );
       return;
+    }
+    // Declining is irreversible, so a redirect waits for its uploads instead of failing after.
+    if (
+      turnUsesAttachmentUploads &&
+      composerAttachmentsSnapshot.length > 0 &&
+      (sendCtx?.shownPendingApprovalIds.length ?? 0) > 0
+    ) {
+      await awaitAttachmentUploads(composerAttachmentsSnapshot.map((attachment) => attachment.id));
+      const uploadBlockReason =
+        readLiveAttachmentCapabilities().fileBlockReason ??
+        (getUploadedAttachments({ environmentId, images: composerAttachmentsSnapshot }) === null
+          ? "Retry or remove failed uploads before sending."
+          : null);
+      if (uploadBlockReason !== null) {
+        sendInFlightRef.current = false;
+        setThreadError(threadIdForSend, uploadBlockReason);
+        setDockedDraftHeroThreadKey((currentThreadKey) =>
+          currentThreadKey === activeThreadKey ? null : currentThreadKey,
+        );
+        return;
+      }
     }
     // A message sent while approvals are pending redirects the agent. They are declined only
     // here, after everything above has accepted the send, so local commands and rejected
@@ -9283,9 +9411,11 @@ export default function ChatView(props: ChatViewProps) {
     const turnAttachmentsPromise = Promise.all(
       composerAttachmentsSnapshot.map(async (attachment) => {
         if (turnUsesAttachmentUploads) {
+          // Waits for in-flight uploads; rejects when one cannot go out.
+          await awaitAttachmentUploads([attachment.id]);
           const uploaded = getUploadedAttachments({ environmentId, images: [attachment] })?.[0];
           if (!uploaded) {
-            throw new Error(`Attachment '${attachment.name}' did not finish uploading.`);
+            throw new Error(`Attachment '${attachment.name}' failed to upload.`);
           }
           return uploaded;
         }
@@ -11638,7 +11768,10 @@ export default function ChatView(props: ChatViewProps) {
                                 canInterrupt={canInterruptRunningThread}
                                 isConnecting={isConnecting}
                                 isSendBusy={isSendBusy || isSavingQueuedEdit || isResuming}
-                                canResume={resumableRunId !== null || hasHeldQueuedRuns}
+                                canResume={
+                                  (resumableRunId !== null || hasHeldQueuedRuns) &&
+                                  missingWorkspace === null
+                                }
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread
@@ -11653,7 +11786,10 @@ export default function ChatView(props: ChatViewProps) {
                                             ? "Messages loading"
                                             : worktreeSetupBlocksSend
                                               ? "Preparing worktree"
-                                              : projectCloneSendBlockReason
+                                              : missingWorkspace !== null &&
+                                                  editingQueuedRun === null
+                                                ? "Workspace folder missing"
+                                                : projectCloneSendBlockReason
                                 }
                                 isPreparingWorktree={isPreparingWorktree}
                                 header={
@@ -11671,6 +11807,7 @@ export default function ChatView(props: ChatViewProps) {
                                       threadId={activeThread.id}
                                       optimisticMessages={optimisticUserMessages}
                                       editingRunId={editingQueuedRun?.runId ?? null}
+                                      workspaceMissing={missingWorkspace !== null}
                                       onEditQueuedRun={beginEditingQueuedRun}
                                       onCancelEdit={cancelEditingQueuedRun}
                                     />
@@ -11977,6 +12114,7 @@ export default function ChatView(props: ChatViewProps) {
             onCopyFilePath={copyRightPanelFilePath}
             onAddBrowser={showOrAddBrowserSurface}
             onAddBrowserInProfile={createBrowserSurface}
+            onDuplicateBrowser={duplicateBrowserSurface}
             onAddTerminal={addTerminalSurface}
             onAddDiff={addDiffSurface}
             onAddFiles={addFilesSurface}
@@ -12051,6 +12189,7 @@ export default function ChatView(props: ChatViewProps) {
               onCopyFilePath={copyRightPanelFilePath}
               onAddBrowser={showOrAddBrowserSurface}
               onAddBrowserInProfile={createBrowserSurface}
+              onDuplicateBrowser={duplicateBrowserSurface}
               onAddTerminal={addTerminalSurface}
               onAddDiff={addDiffSurface}
               onAddFiles={addFilesSurface}

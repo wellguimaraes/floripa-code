@@ -86,6 +86,8 @@ export function QueuedRunsControl({
   /** Without it, queued messages can be steered, reordered and removed, but not edited. */
   readonly onEditQueuedRun?: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit?: () => void;
+  /** The thread's folder is gone, so sending or steering a queued message would only fail. */
+  readonly workspaceMissing?: boolean;
   /** Attached to the chat composer's top edge, or docked on a divider, as in a world bubble. */
   readonly placement?: "attached" | "docked";
 }) {
@@ -229,7 +231,8 @@ export function QueuedRunsControl({
   const canSendNow = workflow?.canSendQueuedNow === true;
   // A fresh message starts its own session, so it can wait for a turn but never steer into it.
   const canSendRun = (freshContext: boolean) =>
-    canSendNow || (workflow?.canPromoteToSteer === true && !freshContext);
+    !props.workspaceMissing &&
+    (canSendNow || (workflow?.canPromoteToSteer === true && !freshContext));
   const steerInFlightRef = useRef(false);
   const steer = async (queuedRunId: RunId) => {
     if (steerInFlightRef.current) return;

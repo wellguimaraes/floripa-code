@@ -1,3 +1,5 @@
+import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { useNativeFileDrag } from "../../hooks/useNativeFileDrag";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { PendingApproval as ThreadPendingApproval } from "../../session-logic";
 import type { ProviderApprovalDecision, RuntimeRequestId } from "@t3tools/contracts";
@@ -183,6 +185,7 @@ import type {
   KnownComposerContextRecord,
 } from "@t3tools/contracts";
 import { Button, InlineButton } from "../ui/button";
+import { McpSignInAction } from "./McpSignInAction";
 import { MorphIcon } from "~/components/MorphIcon";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -193,6 +196,8 @@ import {
   buildExpandedImagePreview,
   ExpandedImagePreview,
 } from "./ExpandedImagePreview";
+import { copySnapshot } from "./copySnapshot";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { MESSAGE_IMAGE_GRID_MAX, MessageImageStack, UserImageThumbnail } from "./MessageImages";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
@@ -242,6 +247,7 @@ import {
   shouldCollapseUserMessage,
   shouldFollowWorkGroupAppend,
   timelineTurnFoldRunIdsByEntryId,
+  liveAnswerPreview,
   threadReadLabelPrefix,
   threadReadTargetId,
   threadReadTargetTitle,
@@ -416,6 +422,8 @@ interface TimelineRowActivityState {
   awaitingUser: boolean;
   isPreparingWorktree: boolean;
   latestRunId: RunId | null;
+  /** Zen's stand-in for "Thinking": the latest line the agent has written this response. */
+  liveAnswerPreview: string | null;
   /**
    * A worktree setup whose script is still running after the agent took
    * over. The working header shows it as a chip with a popover; the stage
@@ -772,6 +780,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const disclosureSettleSecondFrameRef = useRef<number | null>(null);
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
+  // Find and citations need the in-between messages Zen hides, so they open them.
+  const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
+  const toolCallVisibility =
+    findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
+  const revealedMessageId = citationRequest?.citation.messageId ?? null;
 
   useEffect(() => {
     return () => {
@@ -893,9 +906,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
             runningRunId,
             isWorking,
             runlessWorkActive,
+            toolCallVisibility,
+            revealedMessageId,
           })
         : null,
-    [findActive, timelineEntries, latestRun, runningRunId, isWorking, runlessWorkActive],
+    [
+      findActive,
+      timelineEntries,
+      latestRun,
+      runningRunId,
+      isWorking,
+      runlessWorkActive,
+      toolCallVisibility,
+      revealedMessageId,
+    ],
   );
   const activeFindRunId = activeFindMatch
     ? findFoldRunIds?.get(activeFindMatch.entryId)
@@ -949,6 +973,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       turnDiffSummaries,
       supportsConversationRollback,
       worktreeSetup,
+      toolCallVisibility,
+      revealedMessageId,
     },
     { threadKey: listIdentityKey, workspaceRoot },
   );
@@ -1403,6 +1429,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     awaitingUser,
     isPreparingWorktree,
     latestRunId: latestRun?.runId ?? null,
+    liveAnswerPreview:
+      isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
   });
   const listHeader = useMemo(() => {
     const leadingContent =
@@ -1456,6 +1484,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
           runningRunId,
           isWorking,
           runlessWorkActive,
+          toolCallVisibility,
+          revealedMessageId,
         });
       const entryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
       return readThreadFindPosition(
@@ -1679,6 +1709,8 @@ function useMessagesTimelineRows(
     turnDiffSummaries,
     supportsConversationRollback,
     worktreeSetup,
+    toolCallVisibility,
+    revealedMessageId,
   } = input;
   const { threadKey, workspaceRoot } = identity;
   const previousRef = useRef<{
@@ -1703,6 +1735,8 @@ function useMessagesTimelineRows(
         turnDiffSummaries,
         supportsConversationRollback,
         worktreeSetup,
+        toolCallVisibility,
+        revealedMessageId,
       },
       previous?.threadKey === threadKey && previous.workspaceRoot === workspaceRoot
         ? previous.projection
@@ -1726,6 +1760,8 @@ function useMessagesTimelineRows(
     turnDiffSummaries,
     supportsConversationRollback,
     worktreeSetup,
+    toolCallVisibility,
+    revealedMessageId,
   ]);
   return useStableRows(rawRows, threadKey);
 }
@@ -1881,6 +1917,7 @@ function useTimelineRowActivityState(input: TimelineRowActivityState): TimelineR
     awaitingUser,
     isPreparingWorktree,
     latestRunId,
+    liveAnswerPreview,
   } = input;
   return useMemo(
     () => ({
@@ -1892,6 +1929,7 @@ function useTimelineRowActivityState(input: TimelineRowActivityState): TimelineR
       awaitingUser,
       isPreparingWorktree,
       latestRunId,
+      liveAnswerPreview,
     }),
     [
       isWorking,
@@ -1902,6 +1940,7 @@ function useTimelineRowActivityState(input: TimelineRowActivityState): TimelineR
       awaitingUser,
       isPreparingWorktree,
       latestRunId,
+      liveAnswerPreview,
     ],
   );
 }
@@ -2012,6 +2051,8 @@ export function InlineTimelineRows({
       turnDiffSummaries,
       supportsConversationRollback: false,
       worktreeSetup: null,
+      toolCallVisibility: "showAll",
+      revealedMessageId: null,
     },
     { threadKey: routeThreadKey, workspaceRoot },
   );
@@ -2086,6 +2127,7 @@ export function InlineTimelineRows({
     awaitingUser,
     isPreparingWorktree: false,
     latestRunId: latestRun?.runId ?? null,
+    liveAnswerPreview: null,
   });
   return (
     <TimelineRowProviders shared={sharedState} activity={activityState}>
@@ -2913,6 +2955,27 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
     () => userImages.filter((image) => image.name.startsWith("preview-annotation-")),
     [userImages],
   );
+  // Copies a sent snapshot with its context record, so pasting it into another composer keeps
+  // the snapshot's app and accessibility data.
+  const copyUserSnapshot = useStableCallback(async (id: string) => {
+    const image = userImages.find((candidate) => candidate.id === id);
+    const record = resolvedContext.records
+      .map(asKnownContextRecord)
+      .find((candidate) => candidate?.kind === "image" && candidate.attachmentId === id);
+    if (!image?.previewUrl || record?.kind !== "image")
+      throw new Error("Snapshot is no longer available.");
+    const fragment = encodeComposerContextFragment({
+      version: 1,
+      source: {
+        environmentId: ctx.activeThreadEnvironmentId,
+        ...(ctx.threadRef ? { threadId: ctx.threadRef.threadId } : {}),
+        messageId: row.message.id,
+      },
+      records: [{ ...record, ...(image.source ? { source: image.source } : {}) }],
+    });
+    if (!fragment) throw new Error("The snapshot is too large to copy.");
+    await copySnapshot(image.previewUrl, formatComposerContextReference(record), fragment);
+  });
   const revertTurnCount = row.revertTurnCount;
   // A file with a chip in the prose needs no standalone row. Media is the exception: the
   // thumbnail is the only way to actually see it, so it shows whether or not it has a chip.
@@ -2998,7 +3061,7 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
             annotationImage={annotationImage}
             attachment={attachment}
             onExpandImage={(image) => {
-              const preview = buildExpandedImagePreview(userImages, image.id);
+              const preview = buildExpandedImagePreview(userImages, image.id, copyUserSnapshot);
               if (preview) onImageExpand(preview);
             }}
             onOpenFile={onFileOpen}
@@ -3016,6 +3079,7 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
       userFiles,
       previewImages,
       annotationRecordIds,
+      copyUserSnapshot,
       onImageExpand,
       onFileOpen,
       ctx.activeThreadEnvironmentId,
@@ -3079,7 +3143,11 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
           >
             <MessageAuthorHeading>You</MessageAuthorHeading>
             {stackImages ? (
-              <MessageImageStack images={regularImages} onImageExpand={ctx.onImageExpand} />
+              <MessageImageStack
+                images={regularImages}
+                onImageExpand={ctx.onImageExpand}
+                onCopySnapshot={copyUserSnapshot}
+              />
             ) : null}
             {((!stackImages && regularImages.length > 0) || userVideos.length > 0) && (
               <div className="mb-2 grid max-w-[210px] grid-cols-2 gap-2">
@@ -3089,6 +3157,7 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
                     image={image}
                     images={regularImages}
                     onImageExpand={ctx.onImageExpand}
+                    onCopySnapshot={copyUserSnapshot}
                   />
                 ))}
                 {userVideos.map((file) => (
@@ -3547,6 +3616,7 @@ function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mess
           >
             <ChatMarkdown
               text={messageText}
+              previewMarkdownFences
               cwd={ctx.markdownCwd}
               threadRef={ctx.threadRef ?? undefined}
               isStreaming={Boolean(row.message.streaming)}
@@ -4687,10 +4757,12 @@ function CompactingLabel() {
 
 function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
   const ctx = use(TimelineRowCtx);
-  const { isCompacting, isPreparingWorktree } = use(TimelineRowActivityCtx);
+  const { isCompacting, isPreparingWorktree, liveAnswerPreview } = use(TimelineRowActivityCtx);
   // Reserve the activity row during setup so the handoff keeps the same height.
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
-  const activity = <LiveActivityRow label="Thinking" iconName="brain" active shimmer />;
+  const activity = (
+    <LiveActivityRow label={liveAnswerPreview ?? "Thinking"} iconName="brain" active shimmer />
+  );
   const { groupId } = row;
   if (groupId === undefined) return activity;
   return (
@@ -5142,11 +5214,15 @@ function UserMessageMentionChip(props: {
   copyMarkdown: string;
 }) {
   const ctx = use(UserMessageChipCtx);
+  const nativeDrag = useNativeFileDrag(ctx.activeThreadEnvironmentId, () =>
+    resolvePathLinkTarget(props.record.path, ctx.workspaceRoot ?? ""),
+  );
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <ContextChip
+            {...nativeDrag}
             kind="mention"
             render={<button type="button" />}
             aria-label={`Preview ${props.record.path}`}
@@ -6617,6 +6693,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             >
               Open chat
             </button>
+          ) : null}
+          {payload?.type === "system_notice" &&
+          payload.mcpSignIn !== undefined &&
+          payload.providerThreadId !== null ? (
+            <McpSignInAction
+              environmentId={ctx.activeThreadEnvironmentId}
+              threadId={payload.threadId}
+              providerThreadId={payload.providerThreadId}
+              server={payload.mcpSignIn.server}
+              noticeAt={DateTime.toEpochMillis(payload.updatedAt)}
+            />
           ) : null}
           {notifiedSubagentThreadId ? (
             <InlineButton

@@ -322,6 +322,21 @@ export function resolveSnoozePreset(
 }
 
 /** The snooze menu: soonest first, one row per wake minute. */
+/** A wake so far out it never comes; the thread stays snoozed until woken by hand. */
+export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+
+export function isIndefiniteSnooze(snoozedUntil: string): boolean {
+  return Date.parse(snoozedUntil) >= Date.parse(INDEFINITE_SNOOZE_UNTIL);
+}
+
+const INDEFINITE_SNOOZE_PRESET: SnoozePreset = {
+  id: "indefinite",
+  label: "Indefinitely",
+  whenLabel: "",
+  snoozedUntil: INDEFINITE_SNOOZE_UNTIL,
+};
+
+/** The snooze menu: the configured presets soonest first, then Indefinitely. */
 export function resolveSnoozePresets(
   now: Date,
   options: SnoozePresetOptions = {},
@@ -340,6 +355,7 @@ export function resolveSnoozePresets(
         seen.add(wakeMinute(preset));
         return true;
       })
+      .concat(INDEFINITE_SNOOZE_PRESET)
   );
 }
 
@@ -364,6 +380,7 @@ export function pickSnoozePreset(input: {
 }
 
 export function snoozeWakeLabel(snoozedUntil: string, options: { readonly now: string }): string {
+  if (isIndefiniteSnooze(snoozedUntil)) return "∞";
   const wakeMs = Date.parse(snoozedUntil);
   const nowMs = Date.parse(options.now);
   if (Number.isNaN(wakeMs) || Number.isNaN(nowMs)) return "now";

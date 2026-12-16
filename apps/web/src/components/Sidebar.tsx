@@ -136,12 +136,14 @@ import {
   useThreadSelectionStore,
 } from "../threadSelectionStore";
 import {
+  canMoveThreadWorkspace,
   canTurnThreadIntoProject,
   threadTagMenuState,
   useAcknowledgeThreadWoke,
   useThreadActions,
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
@@ -4356,7 +4358,9 @@ export default function Sidebar() {
                     children: [
                       ...snoozePresets.map((preset) => ({
                         id: `snooze:${preset.id}`,
-                        label: `${preset.label} (${preset.whenLabel})`,
+                        label: preset.whenLabel
+                          ? `${preset.label} (${preset.whenLabel})`
+                          : preset.label,
                         disabled: !canOperateThreads(selectedThreads),
                       })),
                       {
@@ -4693,6 +4697,7 @@ export default function Sidebar() {
               },
               snoozePresets,
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              canMoveWorkspace: canMoveThreadWorkspace(threadRef),
               ...(tagState ? { tags: tagState } : {}),
             }),
             position,
@@ -4780,6 +4785,9 @@ export default function Sidebar() {
             return;
           case "unpin":
             attemptUnpin(threadRef);
+            return;
+          case "move-workspace":
+            openThreadWorkspaceDialog(threadRef, "project");
             return;
           case "turn-into-project": {
             const result = await turnThreadIntoProject(threadRef);

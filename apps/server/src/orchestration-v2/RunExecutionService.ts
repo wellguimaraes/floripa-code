@@ -448,6 +448,9 @@ export function routeProviderEvent(
       inheritedBackgroundTurnItems.delete(event.turnItem.id);
       return [true, { ...state, inheritedBackgroundTurnItems }];
     }
+    case "prompt_suggestion.updated":
+      // The session manager serves these to clients directly; runs never see them.
+      return [false, state];
     case "plan.updated":
       return [ownsRun(event.plan.runId) || ownsChildThread(event.plan.threadId), state];
     case "runtime_request.updated":
@@ -677,8 +680,8 @@ export const layer: Layer.Layer<
             payload: { ...input.lostWork.providerTurn, status: "interrupted", completedAt },
           });
         }
-        const persistedStatus =
-          input.terminal.status === "completed" ? "waiting" : input.terminal.status;
+        // The run settles now; turn-end checkpoint capture follows on this thread's effect lane.
+        const persistedStatus = input.terminal.status;
         // Completion cohorts are advanced by Orchestrator while a provider
         // turn is in flight. Do not replay the run snapshot captured at start
         // over a newer acknowledgement, successor, or Stop barrier.
@@ -687,12 +690,12 @@ export const layer: Layer.Layer<
         const finalizedRun: OrchestrationV2Run = {
           ...runWithoutDelegatedCompletion,
           status: persistedStatus,
-          completedAt: input.terminal.status === "completed" ? null : completedAt,
+          completedAt,
         };
         const finalizedRootNode: OrchestrationV2ExecutionNode = {
           ...input.rootNode,
           status: persistedStatus,
-          completedAt: input.terminal.status === "completed" ? null : completedAt,
+          completedAt,
           checkpointScopeId: input.checkpointScope.id,
         };
         const finalizedProviderThread: OrchestrationV2ProviderThread = {

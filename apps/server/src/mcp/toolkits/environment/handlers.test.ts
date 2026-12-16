@@ -15,6 +15,7 @@ import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as Environment from "../../../environment/ServerEnvironment.ts";
+import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -49,34 +50,45 @@ const layerEnvironment = Layer.mock(Environment.ServerEnvironment)({
   }),
 });
 
-it.effect("updates preferences for a thread caller through the /mcp registration", () =>
+const layerHostResources = Layer.mock(HostResources.HostResources)({
+  read: Effect.succeed({
+    sampledAt: 0,
+    cpuUtilization: 0.426,
+    cpuCount: 8,
+    availableMemoryBytes: 6_400_000_000,
+    totalMemoryBytes: 16_000_000_000,
+    diskFreeBytes: 120_040_000_000,
+    diskTotalBytes: 500_000_000_000,
+  }),
+  readPressure: Effect.succeed({
+    memory: "elevated",
+    cpu: "none",
+    disk: "severe",
+    diskFreeBytes: 120_040_000_000,
+  }),
+});
+
+const callTool = (name: string, args: Record<string, unknown>) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
-    const result = yield* server
-      .callTool({
-        name: "t3_environment_preferences_update",
-        arguments: { newWorktreesStartFromOrigin: true },
-      })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
-        Effect.provideService(
-          McpSchema.McpServerClient,
-          McpSchema.McpServerClient.of({
-            clientId: 1,
+    return yield* server.callTool({ name, arguments: args }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
+      Effect.provideService(
+        McpSchema.McpServerClient,
+        McpSchema.McpServerClient.of({
+          clientId: 1,
+          protocolVersion: "2025-06-18",
+          clientCapabilities: {},
+          clientInfo: { name: "preferences", version: "1" },
+          initializePayload: {
             protocolVersion: "2025-06-18",
-            clientCapabilities: {},
+            capabilities: {},
             clientInfo: { name: "preferences", version: "1" },
-            initializePayload: {
-              protocolVersion: "2025-06-18",
-              capabilities: {},
-              clientInfo: { name: "preferences", version: "1" },
-            },
-            getClient: Effect.die("unused"),
-          }),
-        ),
-      );
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toMatchObject({ newWorktreesStartFromOrigin: true });
+          },
+          getClient: Effect.die("unused"),
+        }),
+      ),
+    );
   }).pipe(
     Effect.provide(
       McpHttpServer.layerEnvironmentToolkit.pipe(
@@ -87,10 +99,37 @@ it.effect("updates preferences for a thread caller through the /mcp registration
           }),
         ),
         Layer.provide(layerEnvironment),
+        Layer.provide(layerHostResources),
         Layer.provide(Settings.layerTest()),
       ),
     ),
-  ),
+  );
+
+it.effect("updates preferences for a thread caller through the /mcp registration", () =>
+  Effect.gen(function* () {
+    const result = yield* callTool("t3_environment_preferences_update", {
+      newWorktreesStartFromOrigin: true,
+    });
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toMatchObject({ newWorktreesStartFromOrigin: true });
+  }),
+);
+
+it.effect("reads the machine's load with its pressure", () =>
+  Effect.gen(function* () {
+    const result = yield* callTool("t3_environment_read", {});
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toMatchObject({
+      machine: {
+        pressure: { memory: "elevated", cpu: "none", disk: "severe" },
+        cpuCount: 8,
+        cpuUsedPercent: 43,
+        memoryAvailableGb: 6.4,
+        memoryTotalGb: 16,
+        diskFreeGb: 120,
+      },
+    });
+  }),
 );
 
 it.effect("refuses a preferences update when the caller's turn ends while it waits", () =>
@@ -126,6 +165,7 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
           capabilities: { repositoryIdentity: false },
         }),
       }),
+      layerHostResources,
       Layer.mock(Settings.ServerSettingsService)({
         getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
         updateSettings: () =>

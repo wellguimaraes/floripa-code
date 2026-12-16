@@ -1,4 +1,8 @@
-import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts";
+import {
+  worstHostPressureLevel,
+  type ServerConfig,
+  type ServerConfigStreamEvent,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
 export interface ServerConfigProjection {
@@ -9,15 +13,24 @@ export interface ServerConfigProjection {
 
 /**
  * Cached config keeps the provider and model catalog available across reconnects.
- * Published themes and usage-limit sources are current machine state, so a
- * cache could restore a set the machine no longer reports. Replay sends both
- * as separate events.
+ * Published themes, usage-limit sources and host pressure are current machine
+ * state, so a cache could restore a set the machine no longer reports. Replay
+ * sends each as a separate event.
  */
 export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
-  if (config.environmentThemes === undefined && config.usageLimitSources === undefined) {
+  if (
+    config.environmentThemes === undefined &&
+    config.usageLimitSources === undefined &&
+    config.hostPressure === undefined
+  ) {
     return config;
   }
-  const { environmentThemes: _themes, usageLimitSources: _sources, ...rest } = config;
+  const {
+    environmentThemes: _themes,
+    usageLimitSources: _sources,
+    hostPressure: _pressure,
+    ...rest
+  } = config;
   return rest;
 }
 
@@ -39,11 +52,17 @@ export function applyServerConfigProjection(
         capabilities.usageLimitSources === true && Option.isSome(current)
           ? current.value.config.usageLimitSources
           : undefined;
+      // A server without the event would never clear carried pressure.
+      const carriedPressure =
+        capabilities.hostPressure === true && Option.isSome(current)
+          ? current.value.config.hostPressure
+          : undefined;
       return Option.some({
         config: {
           ...event.config,
           ...(carriedThemes === undefined ? {} : { environmentThemes: carriedThemes }),
           ...(carriedSources === undefined ? {} : { usageLimitSources: carriedSources }),
+          ...(carriedPressure === undefined ? {} : { hostPressure: carriedPressure }),
         },
         latestEvent: event,
         source: "live" as const,
@@ -86,6 +105,19 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    case "hostPressureUpdated":
+      return Option.map(current, (projection) => {
+        // Calm is the absence of pressure, so subscribers hold nothing while the machine is fine.
+        const { hostPressure: _previous, ...config } = projection.config;
+        return {
+          config:
+            worstHostPressureLevel(event.payload) === "none"
+              ? config
+              : { ...config, hostPressure: event.payload },
+          latestEvent: event,
+          source: "live" as const,
+        };
+      });
     case "usageLimitSourcesUpdated":
       return Option.map(current, (projection) => ({
         config: {

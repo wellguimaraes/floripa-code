@@ -10,6 +10,7 @@ export type ThreadActionMenuId =
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
+  | "move-workspace"
   | "tags"
   | `tag:${string}`
   | "project-settings"
@@ -102,6 +103,8 @@ export interface ThreadActionMenuState {
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** An active, non-subagent thread on a server and connection that can move it. */
+  readonly canMoveWorkspace?: boolean;
   /** Present when the server supports tags: every tag worth offering, and the thread's own. */
   readonly tags?: {
     readonly known: ReadonlyArray<string>;
@@ -169,7 +172,9 @@ export function buildThreadActionMenuItems(
                 children: [
                   ...state.snoozePresets.map((preset) => ({
                     id: `snooze:${preset.id}` as const,
-                    label: `${preset.label} (${preset.whenLabel})`,
+                    label: preset.whenLabel
+                      ? `${preset.label} (${preset.whenLabel})`
+                      : preset.label,
                   })),
                   {
                     id: "snooze:custom" as const,
@@ -215,6 +220,15 @@ export function buildThreadActionMenuItems(
               label: tag,
               checked: state.tags?.applied.includes(tag) === true,
             })),
+          },
+        ]
+      : []),
+    ...(state.canMoveWorkspace
+      ? [
+          {
+            id: "move-workspace" as const,
+            label: "Move to project…",
+            icon: "folder",
           },
         ]
       : []),

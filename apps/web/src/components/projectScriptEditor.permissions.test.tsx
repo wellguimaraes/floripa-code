@@ -65,6 +65,7 @@ const request: ProjectScriptEditorRequest = {
     runOnWorktreeCreate: false,
     waitForSetup: false,
     runOnSettle: false,
+    stopOnSettle: false,
     keybinding: "mod+k",
     previewUrl: null,
     autoOpenPreview: false,

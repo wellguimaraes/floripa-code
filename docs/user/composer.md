@@ -65,7 +65,17 @@ it steers when your default is Queue and queues when your default is Steer.
 Use `Cmd+Shift+Enter` on macOS or `Ctrl+Shift+Enter` on Windows and Linux to send
 the oldest queued message as a steer. This leaves the current draft intact and
 requires an active turn that supports steering. Change
-`thread.steerQueuedMessage` in **Settings → Keybindings** to use another shortcut.
+`thread.steerQueuedMessage` in **Settings → Keybindings** to use another shortcut. To make
+`Cmd+Enter` or `Ctrl+Enter` steer the oldest queued message when the composer is empty, add
+this rule to your [keybindings file](keybindings.md#edit-the-configuration-file):
+
+```json
+{
+  "key": "mod+enter",
+  "command": "thread.steerQueuedMessage",
+  "when": "composerFocus && turnRunning && composerEmpty"
+}
+```
 
 Press `Option+Up` on macOS or `Alt+Up` on Windows and Linux with the cursor at the
 start of the composer to edit the most recently queued message. Change
@@ -128,6 +138,17 @@ When the composer has text, the arrow keys move the caret as usual. Recall takes
 the text is an unedited recalled prompt, with the caret on the first visual line for `ArrowUp` or
 the last visual line for `ArrowDown`, counting wrapped lines. Editing a recalled prompt turns it
 into a normal draft.
+
+## Suggested next prompt
+
+Turn on **Suggest next prompt** in **Settings > General**. It is off by default. After a Claude or
+Codex turn completes, the empty composer shows a predicted next message. Press `Tab` or click the
+hint to fill it in, then edit or send it, or press `Escape` to dismiss it. Each suggestion is one
+extra model request on the thread's own provider and model, so it uses a little of your plan's
+usage. Claude skips suggestions on the first turn of a thread and near usage limits. Subagent
+threads never get suggestions. Codex needs a version recent enough to support sampling; older
+versions show no suggestion. Codex follows a change to the setting at once; open Claude threads
+follow it after they restart. Suggestions show on web and desktop.
 
 ## Edit an earlier prompt
 

@@ -34,10 +34,11 @@ const isCheckpointCaptureExecutionError = Schema.is(CheckpointCaptureExecutionEr
 
 export interface CheckpointCaptureServiceV2Shape {
   /**
-   * `willRetry: false` marks the effect's last attempt. A run is stored as
-   * `waiting` until its capture lands, and a waiting run blocks the thread's
-   * queue, so a capture that can never succeed completes the run without a
-   * checkpoint instead of leaving the thread stuck.
+   * `willRetry: false` marks the effect's last attempt. A legacy run stored as
+   * `waiting` until its capture landed blocks the thread's queue, so a capture
+   * that can never succeed completes it without a checkpoint instead of
+   * leaving the thread stuck. Runs completed at turn end need no such write:
+   * the orchestrator advances the thread once their capture settles.
    */
   readonly execute: (input: {
     readonly threadId: ThreadId;
@@ -74,17 +75,17 @@ export const layer: Layer.Layer<
     }) {
       const { run, rootNode, scope, providerThread, readyCheckpointOrdinals } =
         yield* projections.getCheckpointCaptureContext(input.threadId, input);
-      // A stopped run is already terminal. Its checkpoint is the rollback point
-      // for the message after it, so capture leaves its status alone.
-      const stopped = run?.status === "interrupted" || run?.status === "cancelled";
+      // Runs settle when their provider turn ends, before capture, which then
+      // only attaches the checkpoint. A stopped run's checkpoint is the
+      // rollback point for the message after it. `waiting` is a run persisted
+      // before runs settled ahead of their capture; capture completes it.
+      const legacyWaiting = run?.status === "waiting";
+      const settled =
+        run?.status === "completed" || run?.status === "interrupted" || run?.status === "cancelled";
 
       // The effect is at-least-once. A settled run with a checkpoint proves
       // that an earlier execution committed its result.
-      if (
-        run !== undefined &&
-        run.checkpointId !== null &&
-        (run.status === "completed" || stopped)
-      ) {
+      if (run !== undefined && run.checkpointId !== null && settled) {
         return;
       }
       // Rollback shares this effect lane, so it can only land before a capture
@@ -96,7 +97,7 @@ export const layer: Layer.Layer<
 
       if (
         run === undefined ||
-        (run.status !== "waiting" && !stopped) ||
+        (!legacyWaiting && !settled) ||
         rootNode === undefined ||
         scope === undefined ||
         rootNode.checkpointScopeId !== scope.id ||
@@ -106,7 +107,7 @@ export const layer: Layer.Layer<
           threadId: input.threadId,
           runId: input.runId,
           scopeId: input.scopeId,
-          cause: "The persisted checkpoint capture target is incomplete or no longer waiting.",
+          cause: "The persisted checkpoint capture target is incomplete or was discarded.",
         });
       }
 
@@ -213,16 +214,16 @@ export const layer: Layer.Layer<
             nodeId: rootNode.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: capturedAt,
-            payload: stopped
-              ? { ...runWithoutDelegatedCompletion, checkpointId: checkpoint.id }
-              : {
+            payload: legacyWaiting
+              ? {
                   ...runWithoutDelegatedCompletion,
                   status: "completed",
                   completedAt: capturedAt,
                   checkpointId: checkpoint.id,
-                },
+                }
+              : { ...runWithoutDelegatedCompletion, checkpointId: checkpoint.id },
           },
-          ...(stopped
+          ...(!legacyWaiting
             ? []
             : [
                 {

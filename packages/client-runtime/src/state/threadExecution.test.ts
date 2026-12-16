@@ -4,6 +4,8 @@ import {
   MessageId,
   ProviderInstanceId,
   ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   ProviderSessionId,
   ProviderDriverKind,
   RunId,
@@ -190,6 +192,34 @@ describe("thread execution presentation", () => {
       activeRunId: runningRun.id,
     });
     expect(threadRuntimeHasInterruptibleRun(runtime)).toBe(true);
+  });
+
+  it("marks an open run whose provider turn already ended", () => {
+    const attemptId = RunAttemptId.make("attempt-open");
+    const openRun = { ...run("run-open", 1, "running"), activeAttemptId: attemptId };
+    const providerTurn = (status: "running" | "failed") => ({
+      id: ProviderTurnId.make("provider-turn-open"),
+      providerThreadId: ProviderThreadId.make("provider-thread-open"),
+      nodeId: NodeId.make("node-open"),
+      runAttemptId: attemptId,
+      nativeTurnRef: null,
+      ordinal: 1,
+      status,
+      startedAt: now,
+      completedAt: status === "running" ? null : now,
+    });
+    const projection = (status: "running" | "failed") => ({
+      ...v2Projection,
+      runs: [openRun],
+      providerTurns: [providerTurn(status)],
+      updatedAt: now,
+    });
+
+    expect(deriveThreadActivityRun(projection("running"))?.turnEnded).toBeUndefined();
+    expect(deriveThreadActivityRun(projection("failed"))).toMatchObject({
+      status: "running",
+      turnEnded: true,
+    });
   });
 
   it("presents a held queue as the stopped run instead of queued work", () => {
@@ -452,6 +482,27 @@ describe("formatModelSelectionEffort", () => {
     expect(formatModelSelectionEffort(selection(), catalog({ currentValue: "medium" }))).toBe(
       "Medium",
     );
+  });
+
+  it("labels an old Ultracode effort by the effort it runs at", () => {
+    const models = catalog({});
+    const ultracodeModels = [
+      {
+        ...models[0]!,
+        capabilities: {
+          optionDescriptors: [
+            ...models[0]!.capabilities.optionDescriptors,
+            { id: "ultracode", label: "Ultracode", type: "boolean" as const },
+          ],
+        },
+      },
+    ];
+    expect(
+      formatModelSelectionEffort(
+        selection([{ id: "effort", value: "ultracode" }]),
+        ultracodeModels,
+      ),
+    ).toBe("Extra High");
   });
 
   it("shows nothing for a model the catalog does not describe", () => {

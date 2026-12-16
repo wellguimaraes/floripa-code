@@ -25,13 +25,14 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
-import { projectDomainEventForWire } from "./WireProjection.ts";
+import { projectStoredEventForWire } from "./WireProjection.ts";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import type { WorkspaceRepair } from "./WorkspaceSessions.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 /**
@@ -162,6 +163,7 @@ export interface EventSinkV2Shape {
     readonly commandType: string;
     readonly acceptedAt: DateTime.Utc;
     readonly event: UnsequencedProjectEvent;
+    readonly repair?: WorkspaceRepair;
   }) => Effect.Effect<
     { readonly receipt: CommandReceiptStore.ProjectCommandReceiptV2; readonly committed: boolean },
     EventSinkV2Error
@@ -667,16 +669,56 @@ const layerBase: Layer.Layer<
               error: null,
             };
             if (!(yield* commandReceipts.insertIfAbsent(reserved))) {
-              return { receipt: yield* existingProjectReceipt(input.commandId), event: undefined };
+              return {
+                receipt: yield* existingProjectReceipt(input.commandId),
+                event: undefined,
+                detached: [],
+              };
+            }
+            // Thread locks cover the original set. A new thread can still join the
+            // project, so verify membership inside the same write transaction.
+            const repair = input.repair;
+            let detached: ReadonlyArray<OrchestrationV2StoredEvent> = [];
+            if (repair) {
+              const current = yield* sql<{ thread_id: ThreadId; archived_at: string | null }>`
+                SELECT thread_id, archived_at FROM orchestration_v2_projection_threads
+                WHERE project_id = ${input.projectId} AND deleted_at IS NULL
+                  AND json_extract(payload_json, '$.worktreePath') IS NULL
+                  AND json_extract(payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+              `;
+              if (
+                current.length !== repair.archivedByThread.size ||
+                current.some(
+                  (row) =>
+                    repair.archivedByThread.get(row.thread_id) !== (row.archived_at !== null),
+                )
+              ) {
+                return yield* Effect.fail("Project threads changed during folder repair.");
+              }
+              if (repair.events.length > 0) {
+                detached = yield* eventStore.append({
+                  commandId: input.commandId,
+                  events: repair.events,
+                });
+                yield* applyStoredEvents(detached);
+                yield* effectOutbox.enqueue(repair.effects);
+              }
             }
             const event = yield* eventStore.appendProjectEvent(input.event);
             yield* projectStore.apply(event);
             const receipt = { ...reserved, resultSequence: event.sequence };
             yield* commandReceipts.upsert(receipt);
-            return { receipt, event };
+            return { receipt, event, detached };
           }),
           (result) =>
-            result.event === undefined ? Effect.void : eventStore.publishCommitted([result.event]),
+            Effect.gen(function* () {
+              if (result.event === undefined) return;
+              if (result.detached.length > 0) {
+                yield* publishStoredEvents(result.detached);
+                yield* effectOutbox.notifyAvailable(result.detached.length);
+              }
+              yield* eventStore.publishCommitted([result.event]);
+            }),
         );
         return { receipt: result.receipt, committed: result.event !== undefined };
       },
@@ -770,7 +812,7 @@ const layerBase: Layer.Layer<
               afterSequence,
               filter: matches,
               replay,
-              project: (stored) => ({ ...stored, event: projectDomainEventForWire(stored.event) }),
+              project: projectStoredEventForWire,
             });
           }
           const subscription = yield* PubSub.subscribe(pubsub);
