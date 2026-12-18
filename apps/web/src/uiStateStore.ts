@@ -22,6 +22,7 @@ const LEGACY_PERSISTED_STATE_KEYS = [
 export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
+  hiddenSidebarProjectKeys?: string[];
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
@@ -36,6 +37,7 @@ export interface PersistedUiState {
 export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
+  hiddenSidebarProjectKeys: string[];
   // Logical project key the sidebar list is scoped to, or null for "all
   // projects". Lives here so routes that unmount the sidebar (Settings)
   // cannot reset the filter.
@@ -61,6 +63,7 @@ export interface UiState
 const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
+  hiddenSidebarProjectKeys: [],
   sidebarProjectScopeKey: null,
   threadLastVisitedAtById: {},
   threadChangedFilesExpandedById: {},
@@ -148,6 +151,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
   return {
     projectExpandedById,
     projectOrder,
+    hiddenSidebarProjectKeys: sanitizeStringArray(parsed.hiddenSidebarProjectKeys),
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     threadChangedFilesExpandedById:
       parsed.threadChangedFilesExpansionVersion === THREAD_CHANGED_FILES_EXPANSION_VERSION
@@ -226,6 +230,7 @@ export function persistState(state: UiState): void {
       JSON.stringify({
         projectExpandedById,
         projectOrder: state.projectOrder,
+        hiddenSidebarProjectKeys: state.hiddenSidebarProjectKeys,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKey: state.sidebarProjectScopeKey,
@@ -379,6 +384,20 @@ export function setProjectExpanded(
   };
 }
 
+export function setSidebarProjectsVisible(
+  state: UiState,
+  projectKeys: readonly string[],
+  visible: boolean,
+): UiState {
+  const hidden = new Set(state.hiddenSidebarProjectKeys);
+  for (const key of projectKeys) {
+    if (visible) hidden.delete(key);
+    else hidden.add(key);
+  }
+  if (hidden.size === state.hiddenSidebarProjectKeys.length) return state;
+  return { ...state, hiddenSidebarProjectKeys: [...hidden] };
+}
+
 export function reorderProjects(
   state: UiState,
   currentProjectOrder: readonly string[],
@@ -399,24 +418,15 @@ export function reorderProjects(
     return state;
   }
 
-  const projectOrder = [...currentProjectOrder];
+  const dragged = currentProjectOrder.filter((id) => draggedSet.has(id));
+  if (dragged.length === 0) return state;
 
-  const removed: string[] = [];
-  let draggedBeforeTarget = 0;
-  for (let i = projectOrder.length - 1; i >= 0; i--) {
-    if (draggedSet.has(projectOrder[i]!)) {
-      removed.unshift(projectOrder.splice(i, 1)[0]!);
-      if (i < originalTargetIndex) {
-        draggedBeforeTarget++;
-      }
-    }
-  }
-  if (removed.length === 0) {
-    return state;
-  }
-
-  const insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
-  projectOrder.splice(insertIndex, 0, ...removed);
+  const projectOrder = currentProjectOrder.filter((id) => !draggedSet.has(id));
+  const movingDown = currentProjectOrder.indexOf(dragged[0]!) < originalTargetIndex;
+  const insertIndex = movingDown
+    ? projectOrder.findLastIndex((id) => targetSet.has(id)) + 1
+    : projectOrder.findIndex((id) => targetSet.has(id));
+  projectOrder.splice(insertIndex, 0, ...dragged);
   return {
     ...state,
     projectOrder,
@@ -431,6 +441,7 @@ interface UiStateStore extends UiState {
   setSidebarProjectScopeKey: (projectKey: string | null) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
+  setSidebarProjectsVisible: (projectKeys: readonly string[], visible: boolean) => void;
   reorderProjects: (
     currentProjectOrder: readonly string[],
     draggedProjectIds: readonly string[],
@@ -453,6 +464,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
+  setSidebarProjectsVisible: (keys, visible) =>
+    set((state) => setSidebarProjectsVisible(state, keys, visible)),
   reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds) =>
     set((state) =>
       reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),

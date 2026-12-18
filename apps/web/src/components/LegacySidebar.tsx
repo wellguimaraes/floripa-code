@@ -52,7 +52,6 @@ import {
   AuthPreviewOperateScope,
   type ContextMenuItem,
   type EnvironmentId,
-  ProjectId,
   type ScopedThreadRef,
   type ResolvedKeybindingsConfig,
   type SidebarProjectGroupingMode,
@@ -202,14 +201,15 @@ import {
   resolveProjectStatusIndicator,
   resolveThreadLastVisitedAt,
   resolveThreadStatusPill,
-  orderItemsByPreferredIds,
   shouldClearThreadSelectionOnMouseDown,
-  sortProjectsForSidebar,
+  sortLogicalProjectsForSidebar,
   useSidebarRowSubscriptionLease,
   useThreadJumpHintVisibility,
   ThreadStatusPill,
 } from "./Sidebar.logic";
 import { threadPinMenuItem } from "./threadActionMenu.logic";
+import { orderSidebarProjects, sidebarProjectVisibility } from "./sidebar/projectList";
+import { ProjectVisibilityMenu } from "./sidebar/ProjectVisibilityMenu";
 import { projectThreadList, type ProjectThreadRow } from "./sidebar/projectThreadList";
 import { worktreeLabel } from "./world/worktreeLabel";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
@@ -221,7 +221,6 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import {
   derivePhysicalProjectKey,
   deriveProjectGroupingOverrideKey,
-  getProjectOrderKey,
   selectProjectGroupingSettings,
 } from "../logicalProject";
 import type { SidebarThreadSummary } from "../types";
@@ -1907,6 +1906,10 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
           };
         };
 
+        actionHandlers.set("hide", () => {
+          clearSelection();
+          useUiStateStore.getState().setSidebarProjectsVisible([project.projectKey], false);
+        });
         actionHandlers.set("project-settings", () => {
           if (isMobile) setOpenMobile(false);
           void router.navigate({
@@ -1924,6 +1927,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
             buildTargetedItem("grouping", "Group into..."),
             buildTargetedItem("copy-path", "Copy Path"),
             { id: "project-settings", label: "Project settings", icon: "settings" },
+            ...(props.traditional ? [{ id: "hide", label: "Hide from sidebar" }] : []),
             buildTargetedItem("delete", "Remove", {
               destructive: true,
               isDisabled: (member) =>
@@ -1944,6 +1948,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       })();
     },
     [
+      clearSelection,
       copyPathToClipboard,
       handleRemoveProject,
       isMobile,
@@ -1952,6 +1957,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       project.groupedProjectCount,
       project.memberProjects,
       project.projectKey,
+      props.traditional,
       router,
       setOpenMobile,
       suppressProjectClickForContextMenuRef,
@@ -2978,7 +2984,7 @@ function ProjectSortMenu({
   onThreadSortOrderChange,
   onThreadPreviewCountChange,
 }: {
-  projectSortOrder: SidebarProjectSortOrder;
+  projectSortOrder: SidebarProjectSortOrder | null;
   threadSortOrder: SidebarThreadSortOrder;
   threadPreviewCount: SidebarThreadPreviewCount;
   onProjectSortOrderChange: (sortOrder: SidebarProjectSortOrder) => void;
@@ -3014,25 +3020,29 @@ function ProjectSortMenu({
         <TooltipPopup side="right">Sidebar options</TooltipPopup>
       </Tooltip>
       <MenuPopup align="end" side="bottom">
-        <MenuGroup>
-          <div className="px-2 py-1 sm:text-xs font-medium text-muted-foreground">
-            Sort projects
-          </div>
-          <MenuRadioGroup
-            value={projectSortOrder}
-            onValueChange={(value) => {
-              onProjectSortOrderChange(value as SidebarProjectSortOrder);
-            }}
-          >
-            {(Object.entries(SIDEBAR_SORT_LABELS) as Array<[SidebarProjectSortOrder, string]>).map(
-              ([value, label]) => (
+        {projectSortOrder === null ? (
+          <div className="px-2 py-1 text-xs text-muted-foreground">Drag projects to reorder</div>
+        ) : (
+          <MenuGroup>
+            <div className="px-2 py-1 sm:text-xs font-medium text-muted-foreground">
+              Sort projects
+            </div>
+            <MenuRadioGroup
+              value={projectSortOrder}
+              onValueChange={(value) => {
+                onProjectSortOrderChange(value as SidebarProjectSortOrder);
+              }}
+            >
+              {(
+                Object.entries(SIDEBAR_SORT_LABELS) as Array<[SidebarProjectSortOrder, string]>
+              ).map(([value, label]) => (
                 <MenuRadioItem key={value} value={value}>
                   {label}
                 </MenuRadioItem>
-              ),
-            )}
-          </MenuRadioGroup>
-        </MenuGroup>
+              ))}
+            </MenuRadioGroup>
+          </MenuGroup>
+        )}
         <MenuGroup>
           <div className="px-2 pt-2 pb-1 sm:text-xs font-medium text-muted-foreground">
             Sort threads
@@ -3167,7 +3177,7 @@ interface SidebarProjectsContentProps {
   suppressProjectClickAfterDragRef: React.RefObject<boolean>;
   suppressProjectClickForContextMenuRef: React.RefObject<boolean>;
   attachProjectListAutoAnimateRef: (node: HTMLElement | null) => void;
-  projectsLength: number;
+  availableProjects: readonly SidebarProjectSnapshot[];
 }
 
 const SidebarProjectsContent = memo(function SidebarProjectsContent(
@@ -3208,7 +3218,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
     suppressProjectClickAfterDragRef,
     suppressProjectClickForContextMenuRef,
     attachProjectListAutoAnimateRef,
-    projectsLength,
+    availableProjects,
   } = props;
 
   const handleProjectSortOrderChange = useCallback(
@@ -3278,8 +3288,14 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
         <div className="mb-1 flex items-center justify-between pl-2 pr-1.5">
           <span className="text-xs font-medium text-sidebar-muted-foreground/80">Projects</span>
           <div className="flex items-center gap-1">
+            {props.traditional && availableProjects.length > 0 && (
+              <ProjectVisibilityMenu
+                projects={availableProjects}
+                visibleProjects={sortedProjects}
+              />
+            )}
             <ProjectSortMenu
-              projectSortOrder={projectSortOrder}
+              projectSortOrder={props.traditional ? null : projectSortOrder}
               threadSortOrder={threadSortOrder}
               threadPreviewCount={threadPreviewCount}
               onProjectSortOrderChange={handleProjectSortOrderChange}
@@ -3384,9 +3400,24 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
           </SidebarMenu>
         )}
 
-        {projectsLength === 0 && (
+        {availableProjects.length === 0 ? (
           <div className="px-2 pt-4 text-center text-secondary-label text-xs">No projects yet</div>
-        )}
+        ) : sortedProjects.length === 0 ? (
+          <div className="flex justify-center pt-4">
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              onClick={() =>
+                useUiStateStore.getState().setSidebarProjectsVisible(
+                  availableProjects.map((project) => project.projectKey),
+                  true,
+                )
+              }
+            >
+              Show all projects
+            </Button>
+          </div>
+        ) : null}
       </SidebarGroup>
     </SidebarContent>
   );
@@ -3400,7 +3431,10 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
   const reorderProjects = useUiStateStore((store) => store.reorderProjects);
   const navigate = useNavigate();
   const sidebarThreadSortOrder = useClientSettings((s) => s.sidebarThreadSortOrder);
-  const sidebarProjectSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
+  const sidebarProjectSortOrder = useClientSettings((s) =>
+    traditional ? "manual" : s.sidebarProjectSortOrder,
+  );
+  const hiddenSidebarProjectKeys = useUiStateStore((store) => store.hiddenSidebarProjectKeys);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const sidebarThreadPreviewCount = useClientSettings((s) => s.sidebarThreadPreviewCount);
   const updateSettings = useUpdateClientSettings();
@@ -3481,17 +3515,10 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
       ),
     [environments],
   );
-  const orderedProjects = useMemo(() => {
-    return orderItemsByPreferredIds({
-      items: projects,
-      preferredIds: projectOrder,
-      getId: getProjectOrderKey,
-      getPreferenceIds: (project) => [
-        getProjectOrderKey(project),
-        legacyProjectCwdPreferenceKey(project.workspaceRoot),
-      ],
-    });
-  }, [projectOrder, projects]);
+  const orderedProjects = useMemo(
+    () => orderSidebarProjects(projects, projectOrder, traditional),
+    [projects, projectOrder, traditional],
+  );
 
   // Build a mapping from physical project key → logical project key for
   // cross-environment grouping.  Projects that share a repositoryIdentity
@@ -3532,9 +3559,9 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
     primaryEnvironmentId,
   ]);
 
-  const sidebarProjectByKey = useMemo(
-    () => new Map(sidebarProjects.map((project) => [project.projectKey, project] as const)),
-    [sidebarProjects],
+  const { availableProjects, visibleProjects } = useMemo(
+    () => sidebarProjectVisibility(sidebarProjects, hiddenSidebarProjectKeys, traditional),
+    [sidebarProjects, hiddenSidebarProjectKeys, traditional],
   );
   const sidebarThreadByKey = useMemo(
     () =>
@@ -3649,9 +3676,15 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
         (member) => member.physicalProjectKey,
       );
       const overMemberKeys = overProject.memberProjects.map((member) => member.physicalProjectKey);
-      reorderProjects(orderedProjects.map(getProjectOrderKey), activeMemberKeys, overMemberKeys);
+      reorderProjects(
+        sidebarProjects.flatMap((project) =>
+          project.memberProjects.map((member) => member.physicalProjectKey),
+        ),
+        activeMemberKeys,
+        overMemberKeys,
+      );
     },
-    [orderedProjects, sidebarProjectSortOrder, reorderProjects, sidebarProjects],
+    [sidebarProjectSortOrder, reorderProjects, sidebarProjects],
   );
 
   const handleProjectDragStart = useCallback(
@@ -3687,44 +3720,13 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
     animatedThreadListsRef.current.add(node);
   }, []);
 
-  const visibleThreads = useMemo(
-    () => sidebarThreads.filter((thread) => thread.archivedAt === null),
-    [sidebarThreads],
+  const sortedProjects = useMemo(
+    () =>
+      sidebarProjectSortOrder === "manual"
+        ? visibleProjects
+        : sortLogicalProjectsForSidebar(visibleProjects, sidebarThreads, sidebarProjectSortOrder),
+    [sidebarProjectSortOrder, visibleProjects, sidebarThreads],
   );
-  const sortedProjects = useMemo(() => {
-    const sortableProjects = sidebarProjects
-      .filter((project) => !traditional || !project.archived)
-      .map((project) => ({
-        ...project,
-        id: project.projectKey,
-      }));
-    const sortableThreads = visibleThreads.map((thread) => {
-      const physicalKey =
-        projectPhysicalKeyByScopedRef.get(
-          scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
-        ) ?? scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId));
-      return {
-        ...thread,
-        projectId: (physicalToLogicalKey.get(physicalKey) ?? physicalKey) as ProjectId,
-      };
-    });
-    return sortProjectsForSidebar(
-      sortableProjects,
-      sortableThreads,
-      sidebarProjectSortOrder,
-    ).flatMap((project) => {
-      const resolvedProject = sidebarProjectByKey.get(project.id);
-      return resolvedProject ? [resolvedProject] : [];
-    });
-  }, [
-    sidebarProjectSortOrder,
-    physicalToLogicalKey,
-    projectPhysicalKeyByScopedRef,
-    sidebarProjectByKey,
-    sidebarProjects,
-    traditional,
-    visibleThreads,
-  ]);
   const isManualProjectSorting = sidebarProjectSortOrder === "manual";
   const visibleSidebarThreadKeys = useMemo(
     () =>
@@ -4071,7 +4073,7 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
         suppressProjectClickAfterDragRef={suppressProjectClickAfterDragRef}
         suppressProjectClickForContextMenuRef={suppressProjectClickForContextMenuRef}
         attachProjectListAutoAnimateRef={attachProjectListAutoAnimateRef}
-        projectsLength={projects.length}
+        availableProjects={availableProjects}
       />
       <SidebarChromeFooter />
     </>

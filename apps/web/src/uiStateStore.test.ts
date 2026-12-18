@@ -14,6 +14,7 @@ import {
   setDefaultAdvertisedEndpointKey,
   setProjectExpanded,
   setSidebarProjectScopeKey,
+  setSidebarProjectsVisible,
   setThreadChangedFilesExpanded,
   type UiState,
 } from "./uiStateStore";
@@ -22,6 +23,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
   return {
     projectExpandedById: {},
     projectOrder: [],
+    hiddenSidebarProjectKeys: [],
     sidebarProjectScopeKey: null,
     threadLastVisitedAtById: {},
     threadChangedFilesExpandedById: {},
@@ -107,6 +109,26 @@ describe("uiStateStore pure functions", () => {
     expect(next.projectOrder).toEqual([keyB, keyC, keyALocal, keyARemote]);
   });
 
+  it("inserts a project on the far side of the whole target group", () => {
+    const group = ["local:b", "remote:b"];
+    const down = reorderProjects(makeUiState(), ["local:a", ...group], ["local:a"], group);
+    expect(down.projectOrder).toEqual([...group, "local:a"]);
+    const up = reorderProjects(down, down.projectOrder, ["local:a"], group);
+    expect(up.projectOrder).toEqual(["local:a", ...group]);
+  });
+
+  it("restores hidden projects in the saved order without changing other visibility choices", () => {
+    const order = ["local:a", "local:b", "local:c"];
+    const initial = makeUiState({ projectOrder: order });
+    const hidden = setSidebarProjectsVisible(initial, ["repo:b", "repo:offline"], false);
+    expect(hidden.projectOrder).toEqual(order);
+    expect(hidden.hiddenSidebarProjectKeys).toEqual(["repo:b", "repo:offline"]);
+    const moved = reorderProjects(hidden, order, ["local:c"], ["local:a"]);
+    const restored = setSidebarProjectsVisible(moved, ["repo:a", "repo:b", "repo:c"], true);
+    expect(restored.projectOrder).toEqual(["local:c", "local:a", "local:b"]);
+    expect(restored.hiddenSidebarProjectKeys).toEqual(["repo:offline"]);
+  });
+
   it("does not reorder missing or identical groups", () => {
     const currentOrder = ["env-local:proj-a", "env-local:proj-b"];
     const state = makeUiState();
@@ -178,6 +200,7 @@ describe("parsePersistedState", () => {
         invalid: "no" as unknown as boolean,
       },
       projectOrder: ["physical-b", "", "physical-a", "physical-b"],
+      hiddenSidebarProjectKeys: ["logical", "", "logical"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
         invalid: "not-a-date",
@@ -197,6 +220,7 @@ describe("parsePersistedState", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      hiddenSidebarProjectKeys: ["logical"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -297,6 +321,7 @@ describe("uiStateStore persistence", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      hiddenSidebarProjectKeys: ["logical"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -319,6 +344,7 @@ describe("uiStateStore persistence", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      hiddenSidebarProjectKeys: ["logical"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },

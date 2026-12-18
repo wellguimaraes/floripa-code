@@ -14,8 +14,7 @@ import {
   buildSidebarProjectSnapshots,
   projectGroupsSpanEnvironments,
 } from "./sidebarProjectGrouping";
-import { orderItemsByPreferredIds } from "./components/Sidebar.logic";
-import { legacyProjectCwdPreferenceKey } from "./uiStateStore";
+import { orderSidebarProjects, sidebarProjectVisibility } from "./components/sidebar/projectList";
 import type { Project } from "./types";
 
 const primaryEnvironmentId = EnvironmentId.make("env-primary");
@@ -426,6 +425,48 @@ describe("environment grouping", () => {
     });
   });
 
+  it("keeps Traditional projects stable across activity, reconnection and new projects", () => {
+    const first = makeProject({ workspaceRoot: "/a" });
+    const second = makeProject({ workspaceRoot: "/b" });
+    const newest = makeProject({ workspaceRoot: "/0", createdAt: "2026-02-01T00:00:00.000Z" });
+    const updated = { ...second, updatedAt: "2026-03-01T00:00:00.000Z" };
+    expect(orderSidebarProjects([second, first], [], true)).toEqual([first, second]);
+    expect(orderSidebarProjects([newest, updated, first], [], true)).toEqual([
+      first,
+      updated,
+      newest,
+    ]);
+    expect(
+      orderSidebarProjects([first, newest, updated], [getProjectOrderKey(second)], true),
+    ).toEqual([updated, first, newest]);
+  });
+
+  it("keeps hidden groups available to restore while excluding archived projects", () => {
+    const groups = buildSidebarProjectSnapshots({
+      projects: [
+        makeProject({ repositoryIdentity }),
+        makeProject({ environmentId: remoteEnvironmentId, repositoryIdentity }),
+        makeProject({
+          id: ProjectId.make("archived"),
+          workspaceRoot: "/archived",
+          archivedAt: "2026-01-02T00:00:00.000Z",
+        }),
+      ],
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    });
+    const shared = groups[0]!;
+    expect(shared.memberProjects).toHaveLength(2);
+    const hidden = [shared.projectKey];
+    expect(sidebarProjectVisibility(groups, hidden, true)).toEqual({
+      availableProjects: [shared],
+      visibleProjects: [],
+    });
+    expect(sidebarProjectVisibility(groups, [], true).visibleProjects).toEqual([shared]);
+    expect(sidebarProjectVisibility(groups, hidden, false).visibleProjects).toEqual(groups);
+  });
+
   it("keeps manual project order when building grouped sidebar entries", () => {
     const primary = makeProject({ repositoryIdentity });
     const remote = makeProject({
@@ -438,15 +479,11 @@ describe("environment grouping", () => {
       title: "separate",
       workspaceRoot: "/tmp/separate",
     });
-    const orderedProjects = orderItemsByPreferredIds({
-      items: [primary, remote, separate],
-      preferredIds: [getProjectOrderKey(separate), getProjectOrderKey(primary)],
-      getId: getProjectOrderKey,
-      getPreferenceIds: (project) => [
-        getProjectOrderKey(project),
-        legacyProjectCwdPreferenceKey(project.workspaceRoot),
-      ],
-    });
+    const orderedProjects = orderSidebarProjects(
+      [primary, remote, separate],
+      [getProjectOrderKey(separate), getProjectOrderKey(primary)],
+      true,
+    );
 
     const groups = buildSidebarProjectSnapshots({
       projects: orderedProjects,
