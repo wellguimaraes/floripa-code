@@ -3,6 +3,10 @@ import { create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  usePreviewPanelInlineSize,
+  type PreviewPanelInlineSize,
+} from "./usePreviewPanelInlineSize";
+import {
   RESIZABLE_WIDTH_PROPERTY,
   type ResizeFollower,
   useResizableWidth,
@@ -228,6 +232,39 @@ describe("panel resize cleanup", () => {
     expect(setItem).toHaveBeenCalledExactlyOnceWith("test-panel-width", "450");
     expect(style.cursor).toBe("");
     expect(captured).toBe(false);
+  });
+});
+
+describe("inline surfaces resize", () => {
+  it.each([
+    [1_943, 3_000, 2_100],
+    [3_000, 1_943, 1_360],
+  ])("uses the new drag limit after the window changes from %i to %i", async (from, to, limit) => {
+    Object.assign(window, { innerWidth: from, requestAnimationFrame, cancelAnimationFrame });
+    let panel: PreviewPanelInlineSize;
+    function Surfaces() {
+      const size = usePreviewPanelInlineSize();
+      useLayoutEffect(() => {
+        panel = size;
+      });
+      return null;
+    }
+    await act(() => renderer.update(<Surfaces />));
+    window.innerWidth = to;
+    events.dispatchEvent(new Event("resize"));
+    await act(() => frame?.(0));
+    await act(() => {
+      panel.handlers.onPointerDown(pointer(2_000));
+      panel.handlers.onPointerMove(pointer(0));
+    });
+    await act(() => frame?.(0));
+    expect(hostStyle.get(RESIZABLE_WIDTH_PROPERTY)).toBe(`${limit}px`);
+    await act(() => panel.handlers.onPointerUp(pointer(0)));
+    expect(panel!.width).toBe(limit);
+    expect(setItem).toHaveBeenCalledExactlyOnceWith(
+      "floripacode:preview-panel-width",
+      String(limit),
+    );
   });
 });
 

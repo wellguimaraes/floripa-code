@@ -36,7 +36,7 @@ export function usePreviewPanelInlineSize(
   } = {},
 ): PreviewPanelInlineSize {
   const requestedWidthRef = useRef<number>(Infinity);
-  const { maxWidth, remeasure } = useViewportClampedMaxWidth(
+  const { maxWidth, dragBounds, remeasure } = useViewportClampedMaxWidth(
     hostRef,
     options.enabled ?? true,
     options.container,
@@ -48,6 +48,7 @@ export function usePreviewPanelInlineSize(
     minWidth: PREVIEW_PANEL_MIN_WIDTH,
     maxWidth,
     edge: "left",
+    follow: () => ({ bounds: dragBounds }),
   });
   // A wider panel may now meet a cap that was skipped while it did not bind.
   useLayoutEffect(() => {
@@ -67,25 +68,22 @@ function useViewportClampedMaxWidth(
   enabled: boolean,
   container: HTMLElement | null | undefined,
   requestedWidthRef: RefObject<number>,
-): { readonly maxWidth: number; readonly remeasure: () => void } {
+) {
   const [maxWidth, setMaxWidth] = useState(() =>
     getPreviewPanelMaxWidth(typeof window === "undefined" ? 1280 : window.innerWidth),
   );
+  const measuredMaxWidth = useRef(maxWidth);
+  const dragBounds = () => ({ maxWidth: measuredMaxWidth.current });
   const [measureRef] = useState(() => ({ current: () => {} }));
   const [remeasure] = useState(() => () => measureRef.current());
   useLayoutEffect(() => {
     if (typeof window === "undefined") return;
     const row = container ?? (enabled ? hostRef?.current?.parentElement : null) ?? null;
-    // Measure before first paint: the persisted width must be clamped against
-    // the row on the initial render, not one observer tick later (the panel
-    // would flash over-wide on every mount). Only the derived cap is stored: the
-    // row resizes every frame of a sidebar drag, but the cap rarely moves, and an
-    // unchanged cap skips re-rendering the panel's owner. A cap above the panel's chosen
-    // width clamps nothing either, so moving within that range keeps the stored cap: the
-    // world's chat frame is this row, and resizing it would otherwise re-render the chat on
-    // every frame.
+    // A resize only needs to re-render the chat if it changes the panel's displayed
+    // width. The divider still needs the latest limit even when the panel fits.
     const measure = () => {
       const next = getPreviewPanelMaxWidth(window.innerWidth, row?.clientWidth);
+      measuredMaxWidth.current = next;
       const requested = requestedWidthRef.current;
       setMaxWidth((current) => (current >= requested && next >= requested ? current : next));
     };
@@ -107,7 +105,7 @@ function useViewportClampedMaxWidth(
       stopObserving?.();
     };
   }, [container, hostRef, enabled, measureRef, requestedWidthRef]);
-  return { maxWidth, remeasure };
+  return { maxWidth, dragBounds, remeasure };
 }
 export function getPreviewPanelMaxWidth(viewportWidth: number, containerWidth?: number): number {
   const fractionCap = Math.floor(viewportWidth * PREVIEW_PANEL_MAX_WIDTH_FRACTION);
