@@ -125,6 +125,12 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
   ].includes(action);
 }
 
+export function threadPinMenuItem(isPinned: boolean): ContextMenuItem<"pin" | "unpin"> {
+  return isPinned
+    ? { id: "unpin", label: "Unpin thread", icon: "pin-off" }
+    : { id: "pin", label: "Pin thread", icon: "pin" };
+}
+
 /**
  * Single source for the per-thread action menu: the sidebar row's right-click
  * menu and the chat header menu share labels, ordering, and capability gating.
@@ -143,13 +149,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.supports.pinning
-      ? [
-          state.isPinned
-            ? { id: "unpin" as const, label: "Unpin thread", icon: "pin-off" }
-            : { id: "pin" as const, label: "Pin thread", icon: "pin" },
-        ]
-      : []),
+    ...(state.supports.pinning ? [threadPinMenuItem(state.isPinned)] : []),
     // Both lifecycle actions stay available on pinned threads: settling
     // clears the pin ("done" beats "keep on top"), and snoozing hides the
     // card until wake with the pin intact.

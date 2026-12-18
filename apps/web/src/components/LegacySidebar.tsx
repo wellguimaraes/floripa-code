@@ -9,6 +9,7 @@ import {
   CircleIcon,
   FolderPlusIcon,
   Globe2Icon,
+  PinIcon,
   SearchIcon,
   SquarePenIcon,
   TerminalIcon,
@@ -91,6 +92,7 @@ import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { getTriggerDisplayModelLabel } from "./chat/providerIconUtils";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import {
+  readEnvironmentSupportsPinning,
   readThreadShell,
   useProjects,
   useVisibleThreadShells,
@@ -207,6 +209,7 @@ import {
   useThreadJumpHintVisibility,
   ThreadStatusPill,
 } from "./Sidebar.logic";
+import { threadPinMenuItem } from "./threadActionMenu.logic";
 import { projectThreadList, type ProjectThreadRow } from "./sidebar/projectThreadList";
 import { worktreeLabel } from "./world/worktreeLabel";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
@@ -379,6 +382,43 @@ function checkTaskPermission(environmentId: EnvironmentId): boolean {
     }),
   );
   return false;
+}
+
+function threadIndent(lines: ProjectThreadRow["lines"]) {
+  return `calc(var(--thread-indent) + ${lines.length * 1.125}rem)`;
+}
+
+function ThreadTreeLines({
+  lines,
+  compact = false,
+}: {
+  lines: ProjectThreadRow["lines"];
+  compact?: boolean;
+}) {
+  if (!lines.length) return null;
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-y-0 left-(--thread-indent) flex text-sidebar-foreground/25"
+    >
+      {lines.map(({ parentKey, continues }, index, lines) => (
+        <span
+          key={parentKey}
+          className={cn("relative w-4.5", continues && "border-l border-current")}
+        >
+          {index === lines.length - 1 ? (
+            <span
+              className={cn(
+                "absolute top-0 left-0 w-3 border-b border-current",
+                compact ? "h-3.5" : "h-4.5",
+                !continues && "rounded-bl border-l",
+              )}
+            />
+          ) : null}
+        </span>
+      ))}
+    </div>
+  );
 }
 
 const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
@@ -797,11 +837,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         data-sidebar="menu-sub-button"
         data-size="sm"
         data-testid={`thread-row-${thread.id}`}
-        style={
-          props.treeLines
-            ? { paddingLeft: `calc(var(--thread-indent) + ${props.treeLines.length * 1.125}rem)` }
-            : undefined
-        }
+        style={props.treeLines ? { paddingLeft: threadIndent(props.treeLines) } : undefined}
         className={cn(
           "relative isolate flex w-full min-w-0 cursor-pointer select-none overflow-hidden text-left text-xs outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring group-data-[collapsible=icon]:hidden [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-muted-foreground",
           traditional
@@ -821,34 +857,23 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         onKeyDown={handleRowKeyDown}
         onContextMenu={handleRowContextMenu}
       >
-        {props.treeLines && props.treeLines.length > 0 ? (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-y-0 left-(--thread-indent) flex text-sidebar-foreground/25"
-          >
-            {props.treeLines.map(({ parentKey, continues }, index, lines) => (
-              <span
-                key={parentKey}
-                className={cn("relative w-4.5", continues && "border-l border-current")}
-              >
-                {index === lines.length - 1 ? (
-                  <span
-                    className={cn(
-                      "absolute top-0 left-0 h-4.5 w-3 border-b border-current",
-                      !continues && "rounded-bl border-l",
-                    )}
-                  />
-                ) : null}
-              </span>
-            ))}
-          </div>
-        ) : null}
+        {props.treeLines && <ThreadTreeLines lines={props.treeLines} />}
         <div
           className={cn(
             "flex min-w-0 items-center gap-1.5 text-left",
             traditional ? "h-5" : "flex-1",
           )}
         >
+          {thread.pinnedAt != null && (
+            <PinIcon
+              role="img"
+              aria-label="Pinned"
+              className={cn(
+                "size-3.5 shrink-0 text-secondary-label",
+                traditional && "absolute left-2.5",
+              )}
+            />
+          )}
           {!traditional && pullRequest}
           {!traditional && threadStatus && <ThreadStatusLabel status={threadStatus} />}
           {canOperateThread && renamingThreadKey === threadKey ? (
@@ -1075,7 +1100,8 @@ interface SidebarProjectThreadListProps {
   hasOverflowingThreads: boolean;
   hiddenThreadStatus: ThreadStatusPill | null;
   orderedProjectThreadKeys: readonly string[];
-  renderedThreads: ReturnType<typeof projectThreadList>["renderedThreads"];
+  items: ReturnType<typeof projectThreadList>["items"];
+  subagentStatuses: ReadonlyMap<string, ThreadStatusPill | null>;
   showEmptyThreadState: boolean;
   shouldShowThreadPanel: boolean;
   isThreadListExpanded: boolean;
@@ -1118,6 +1144,7 @@ interface SidebarProjectThreadListProps {
     prUrl: string,
     threadRef?: ScopedThreadRef,
   ) => boolean;
+  toggleSubagents: (projectKey: string, parentKey: string) => void;
   expandThreadListForProject: (projectKey: string) => void;
   collapseThreadListForProject: (projectKey: string) => void;
 }
@@ -1131,7 +1158,8 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
     hasOverflowingThreads,
     hiddenThreadStatus,
     orderedProjectThreadKeys,
-    renderedThreads,
+    items,
+    subagentStatuses,
     showEmptyThreadState,
     shouldShowThreadPanel,
     isThreadListExpanded,
@@ -1185,7 +1213,33 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
         </SidebarMenuSubItem>
       ) : null}
       {shouldShowThreadPanel &&
-        renderedThreads.map(({ thread, key: threadKey, lines }) => {
+        items.map((item) => {
+          if (!("thread" in item)) {
+            const label = item.expanded ? "Show less" : "Show more";
+            const status = subagentStatuses.get(item.parentKey);
+            return (
+              <SidebarMenuSubItem key={`subagents:${item.parentKey}`} className="w-full">
+                <ThreadTreeLines lines={item.lines} compact />
+                <SidebarMenuSubButton
+                  render={toggleButtonRender}
+                  data-thread-selection-safe
+                  size="sm"
+                  aria-expanded={item.expanded}
+                  aria-label={`${label} subagents for ${item.title}`}
+                  onClick={() => props.toggleSubagents(projectKey, item.parentKey)}
+                >
+                  <span
+                    className="-ml-2 flex min-w-0 translate-x-px items-center gap-2"
+                    style={{ paddingLeft: threadIndent(item.lines) }}
+                  >
+                    {label}
+                    {status && <ThreadStatusLabel status={status} compact />}
+                  </span>
+                </SidebarMenuSubButton>
+              </SidebarMenuSubItem>
+            );
+          }
+          const { thread, key: threadKey, lines } = item;
           return (
             <SidebarThreadRow
               treeLines={props.traditional ? lines : null}
@@ -1253,16 +1307,16 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
 interface SidebarProjectItemProps {
   traditional: boolean;
   project: SidebarProjectSnapshot;
+  expandedSubagents: ReadonlySet<string> | undefined;
   isThreadListExpanded: boolean;
   activeRouteThreadKey: string | null;
   openPullRequestsInRightPanel: boolean;
   newThreadShortcutLabel: string | null;
   handleNewThread: ReturnType<typeof useNewThreadHandler>;
-  archiveThread: ReturnType<typeof useThreadActions>["archiveThread"];
-  deleteThread: ReturnType<typeof useThreadActions>["deleteThread"];
-  markThreadUnread: ReturnType<typeof useThreadActions>["markThreadUnread"];
+  threadActions: ReturnType<typeof useThreadActions>;
   threadJumpLabelByKey: ReadonlyMap<string, string>;
   attachThreadListAutoAnimateRef: (node: HTMLElement | null) => void;
+  toggleSubagents: (projectKey: string, parentKey: string) => void;
   expandThreadListForProject: (projectKey: string) => void;
   collapseThreadListForProject: (projectKey: string) => void;
   dragInProgressRef: React.RefObject<boolean>;
@@ -1280,9 +1334,13 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     openPullRequestsInRightPanel,
     newThreadShortcutLabel,
     handleNewThread,
-    archiveThread,
-    deleteThread,
-    markThreadUnread,
+    threadActions: {
+      archiveThread,
+      deleteThread,
+      markThreadUnread,
+      pinThread,
+      confirmAndUnpinThread,
+    },
     threadJumpLabelByKey,
     attachThreadListAutoAnimateRef,
     expandThreadListForProject,
@@ -1448,7 +1506,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     return counts;
   }, [memberProjectByScopedKey, project.memberProjects, projectThreads]);
 
-  const { orderedProjectThreadKeys, renderedThreads, hiddenThreads, hasOverflowingThreads } =
+  const { threadCount, orderedProjectThreadKeys, items, hiddenThreads, hasOverflowingThreads } =
     useMemo(
       () =>
         projectThreadList({
@@ -1458,6 +1516,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
           projectExpanded,
           previewCount: sidebarThreadPreviewCount,
           listExpanded: isThreadListExpanded,
+          expandedSubagents: props.expandedSubagents,
           activeKey: activeRouteThreadKey,
         }),
       [
@@ -1467,12 +1526,13 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         projectExpanded,
         sidebarThreadPreviewCount,
         isThreadListExpanded,
+        props.expandedSubagents,
         activeRouteThreadKey,
       ],
     );
   const showEmptyThreadState = projectExpanded && orderedProjectThreadKeys.length === 0;
-  const shouldShowThreadPanel = projectExpanded || renderedThreads.length > 0;
-  const { projectStatus, hiddenThreadStatus } = useMemo(() => {
+  const shouldShowThreadPanel = projectExpanded || items.length > 0;
+  const { projectStatus, hiddenThreadStatus, subagentStatuses } = useMemo(() => {
     const lastVisitedAtByThreadKey = new Map(
       projectThreads.map((thread, index) => [
         scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
@@ -1490,7 +1550,17 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         },
       });
     };
+    const subagentStatuses = new Map<string, ThreadStatusPill | null>();
+    for (const item of items) {
+      if ("hidden" in item && item.hidden.length) {
+        subagentStatuses.set(
+          item.parentKey,
+          resolveProjectStatusIndicator(item.hidden.map(resolveProjectThreadStatus)),
+        );
+      }
+    }
     return {
+      subagentStatuses,
       projectStatus: projectExpanded
         ? null
         : resolveProjectStatusIndicator(
@@ -1505,7 +1575,14 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
             )
           : null,
     };
-  }, [projectExpanded, projectThreads, threadLastVisitedAts, hiddenThreads, hasOverflowingThreads]);
+  }, [
+    projectExpanded,
+    projectThreads,
+    threadLastVisitedAts,
+    hiddenThreads,
+    hasOverflowingThreads,
+    items,
+  ]);
 
   const handleProjectButtonClick = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -2369,6 +2446,9 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
           ...(thread.branch
             ? [{ id: "new-thread-on-branch", label: `New thread on ${thread.branch}` }]
             : []),
+          ...(readEnvironmentSupportsPinning(thread.environmentId)
+            ? [{ ...threadPinMenuItem(thread.pinnedAt != null), disabled: !canOperateThread }]
+            : []),
           { id: "rename", label: "Rename thread", disabled: !canOperateThread },
           { id: "mark-unread", label: "Mark unread" },
           { id: "copy-path", label: "Copy Path" },
@@ -2411,6 +2491,24 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
             stackedThreadToast({
               type: "error",
               title: "Could not create thread",
+              description: error instanceof Error ? error.message : "An error occurred.",
+            }),
+          );
+        }
+        return;
+      }
+
+      if (clicked === "pin" || clicked === "unpin") {
+        if (!checkTaskPermission(threadRef.environmentId)) return;
+        const result = await (clicked === "pin"
+          ? pinThread(threadRef)
+          : confirmAndUnpinThread(threadRef));
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: `Failed to ${clicked} thread`,
               description: error instanceof Error ? error.message : "An error occurred.",
             }),
           );
@@ -2474,6 +2572,8 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     },
     [
       appSettingsConfirmThreadDelete,
+      pinThread,
+      confirmAndUnpinThread,
       copyPathToClipboard,
       copyThreadIdToClipboard,
       deleteThread,
@@ -2552,9 +2652,9 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
             <span className="truncate text-sm font-medium text-sidebar-foreground/90">
               {project.displayName}
             </span>
-            {props.traditional && !projectExpanded && orderedProjectThreadKeys.length > 0 ? (
+            {props.traditional && !projectExpanded && threadCount > 0 ? (
               <span className="shrink-0 text-xs font-normal tabular-nums text-secondary-label">
-                {orderedProjectThreadKeys.length}
+                {threadCount}
               </span>
             ) : project.groupedProjectCount > 1 ? (
               <span className="shrink-0 text-secondary-label text-3xs">
@@ -2624,7 +2724,9 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         hasOverflowingThreads={hasOverflowingThreads}
         hiddenThreadStatus={hiddenThreadStatus}
         orderedProjectThreadKeys={orderedProjectThreadKeys}
-        renderedThreads={renderedThreads}
+        items={items}
+        subagentStatuses={subagentStatuses}
+        toggleSubagents={props.toggleSubagents}
         showEmptyThreadState={showEmptyThreadState}
         shouldShowThreadPanel={shouldShowThreadPanel}
         isThreadListExpanded={isThreadListExpanded}
@@ -3047,11 +3149,10 @@ interface SidebarProjectsContentProps {
   handleProjectDragEnd: (event: DragEndEvent) => void;
   handleProjectDragCancel: (event: DragCancelEvent) => void;
   handleNewThread: ReturnType<typeof useNewThreadHandler>;
-  archiveThread: ReturnType<typeof useThreadActions>["archiveThread"];
-  deleteThread: ReturnType<typeof useThreadActions>["deleteThread"];
-  markThreadUnread: ReturnType<typeof useThreadActions>["markThreadUnread"];
+  threadActions: ReturnType<typeof useThreadActions>;
   sortedProjects: readonly SidebarProjectSnapshot[];
   expandedThreadListsByProject: ReadonlySet<string>;
+  expandedSubagentsByProject: ReadonlyMap<string, ReadonlySet<string>>;
   activeRouteProjectKey: string | null;
   routeThreadKey: string | null;
   openPullRequestsInRightPanel: boolean;
@@ -3059,6 +3160,7 @@ interface SidebarProjectsContentProps {
   commandPaletteShortcutLabel: string | null;
   threadJumpLabelByKey: ReadonlyMap<string, string>;
   attachThreadListAutoAnimateRef: (node: HTMLElement | null) => void;
+  toggleSubagents: (projectKey: string, parentKey: string) => void;
   expandThreadListForProject: (projectKey: string) => void;
   collapseThreadListForProject: (projectKey: string) => void;
   dragInProgressRef: React.RefObject<boolean>;
@@ -3090,9 +3192,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
     handleProjectDragEnd,
     handleProjectDragCancel,
     handleNewThread,
-    archiveThread,
-    deleteThread,
-    markThreadUnread,
+    threadActions,
     sortedProjects,
     expandedThreadListsByProject,
     activeRouteProjectKey,
@@ -3226,15 +3326,15 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
                         traditional={props.traditional}
                         project={project}
                         isThreadListExpanded={expandedThreadListsByProject.has(project.projectKey)}
+                        expandedSubagents={props.expandedSubagentsByProject.get(project.projectKey)}
+                        toggleSubagents={props.toggleSubagents}
                         activeRouteThreadKey={
                           activeRouteProjectKey === project.projectKey ? routeThreadKey : null
                         }
                         openPullRequestsInRightPanel={openPullRequestsInRightPanel}
                         newThreadShortcutLabel={newThreadShortcutLabel}
                         handleNewThread={handleNewThread}
-                        archiveThread={archiveThread}
-                        deleteThread={deleteThread}
-                        markThreadUnread={markThreadUnread}
+                        threadActions={threadActions}
                         threadJumpLabelByKey={threadJumpLabelByKey}
                         attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
                         expandThreadListForProject={expandThreadListForProject}
@@ -3261,15 +3361,15 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
                 key={project.projectKey}
                 project={project}
                 isThreadListExpanded={expandedThreadListsByProject.has(project.projectKey)}
+                expandedSubagents={props.expandedSubagentsByProject.get(project.projectKey)}
+                toggleSubagents={props.toggleSubagents}
                 activeRouteThreadKey={
                   activeRouteProjectKey === project.projectKey ? routeThreadKey : null
                 }
                 openPullRequestsInRightPanel={openPullRequestsInRightPanel}
                 newThreadShortcutLabel={newThreadShortcutLabel}
                 handleNewThread={handleNewThread}
-                archiveThread={archiveThread}
-                deleteThread={deleteThread}
-                markThreadUnread={markThreadUnread}
+                threadActions={threadActions}
                 threadJumpLabelByKey={threadJumpLabelByKey}
                 attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
                 expandThreadListForProject={expandThreadListForProject}
@@ -3305,7 +3405,7 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
   const sidebarThreadPreviewCount = useClientSettings((s) => s.sidebarThreadPreviewCount);
   const updateSettings = useUpdateClientSettings();
   const handleNewThread = useNewThreadHandler();
-  const { archiveThread, deleteThread, markThreadUnread } = useThreadActions();
+  const threadActions = useThreadActions();
   const { isMobile, setOpenMobile } = useSidebar();
   const routeTarget = useParams({
     strict: false,
@@ -3327,6 +3427,19 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
     () => openCommandPalette({ open: "add-project" }),
     [],
   );
+  const [expandedSubagentsByProject, setExpandedSubagentsByProject] = useState<
+    ReadonlyMap<string, ReadonlySet<string>>
+  >(() => new Map());
+  const toggleSubagents = useCallback((projectKey: string, parentKey: string) => {
+    setExpandedSubagentsByProject((current) => {
+      const expanded = new Set(current.get(projectKey));
+      if (!expanded.delete(parentKey)) expanded.add(parentKey);
+      const next = new Map(current);
+      if (expanded.size) next.set(projectKey, expanded);
+      else next.delete(projectKey);
+      return next;
+    });
+  }, []);
   const [expandedThreadListsByProject, setExpandedThreadListsByProject] = useState<
     ReadonlySet<string>
   >(() => new Set());
@@ -3616,7 +3729,7 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
   const visibleSidebarThreadKeys = useMemo(
     () =>
       sortedProjects.flatMap((project) => {
-        const { renderedThreads } = projectThreadList({
+        const { orderedProjectThreadKeys } = projectThreadList({
           threads: threadsByProjectKey.get(project.projectKey) ?? [],
           sortOrder: sidebarThreadSortOrder,
           traditional,
@@ -3626,15 +3739,17 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
           ),
           previewCount: sidebarThreadPreviewCount,
           listExpanded: expandedThreadListsByProject.has(project.projectKey),
+          expandedSubagents: expandedSubagentsByProject.get(project.projectKey),
           activeKey: routeThreadKey,
         });
-        return renderedThreads.map((row) => row.key);
+        return orderedProjectThreadKeys;
       }),
     [
       traditional,
       sidebarThreadSortOrder,
       sidebarThreadPreviewCount,
       expandedThreadListsByProject,
+      expandedSubagentsByProject,
       projectExpandedById,
       routeThreadKey,
       sortedProjects,
@@ -3938,11 +4053,11 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
         handleProjectDragEnd={handleProjectDragEnd}
         handleProjectDragCancel={handleProjectDragCancel}
         handleNewThread={handleNewThread}
-        archiveThread={archiveThread}
-        deleteThread={deleteThread}
-        markThreadUnread={markThreadUnread}
+        threadActions={threadActions}
         sortedProjects={sortedProjects}
         expandedThreadListsByProject={expandedThreadListsByProject}
+        expandedSubagentsByProject={expandedSubagentsByProject}
+        toggleSubagents={toggleSubagents}
         activeRouteProjectKey={activeRouteProjectKey}
         routeThreadKey={routeThreadKey}
         openPullRequestsInRightPanel={routeThreadRef !== null}

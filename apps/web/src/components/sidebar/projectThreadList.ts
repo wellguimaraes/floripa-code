@@ -3,7 +3,9 @@ import type { SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 
 import { sortThreads } from "../../lib/threadSort";
 import type { SidebarThreadSummary } from "../../types";
-import { getSidebarForkParentThreadId } from "../Sidebar.logic";
+import { getSidebarForkParentThreadId, sortPinnedThreadsForSidebar } from "../Sidebar.logic";
+
+const SUBAGENT_LIMIT = 3;
 
 export interface ProjectThreadRow {
   readonly thread: SidebarThreadSummary;
@@ -13,12 +15,25 @@ export interface ProjectThreadRow {
   lines: readonly { parentKey: string; continues: boolean }[];
 }
 
-function nestThreads(rows: ProjectThreadRow[]) {
+interface SubagentToggle {
+  parentKey: string;
+  title: string;
+  expanded: boolean;
+  hidden: SidebarThreadSummary[];
+  lines: ProjectThreadRow["lines"];
+}
+
+function nestThreads(rows: ProjectThreadRow[], groups: Map<ProjectThreadRow, ProjectThreadRow[]>) {
   const byKey = new Map(rows.map((row) => [row.key, row]));
   const children = new Map<ProjectThreadRow, ProjectThreadRow[]>();
   const roots: ProjectThreadRow[] = [];
   for (const row of rows) {
     const { thread } = row;
+    // A pinned child becomes a project root until unpinned. Its own children still follow it.
+    if (thread.pinnedAt != null) {
+      roots.push(row);
+      continue;
+    }
     const parentId = getSidebarForkParentThreadId(thread) ?? thread.lineage.parentThreadId;
     const parent =
       parentId && byKey.get(scopedThreadKey(scopeThreadRef(thread.environmentId, parentId)));
@@ -39,6 +54,12 @@ function nestThreads(rows: ProjectThreadRow[]) {
     byKey.delete(row.key);
     const nested = children.get(row);
     if (!nested) continue;
+    if (nested.length > SUBAGENT_LIMIT) {
+      const agents = nested.filter(
+        (child) => child.thread.lineage.relationshipToParent === "subagent",
+      );
+      if (agents.length > SUBAGENT_LIMIT) groups.set(row, agents);
+    }
     for (let i = nested.length - 1; i >= 0; i--) {
       const child = nested[i]!;
       child.parent = row;
@@ -58,17 +79,23 @@ export function projectThreadList(input: {
   previewCount: number;
   listExpanded: boolean;
   activeKey: string | null;
+  expandedSubagents?: ReadonlySet<string> | undefined;
 }) {
-  const sorted = sortThreads(
-    input.threads.filter((t) => t.archivedAt === null),
-    input.sortOrder,
-  );
+  const pinned: SidebarThreadSummary[] = [];
+  const unpinned: SidebarThreadSummary[] = [];
+  for (const thread of input.threads) {
+    if (thread.archivedAt !== null) continue;
+    if (thread.pinnedAt != null) pinned.push(thread);
+    else unpinned.push(thread);
+  }
+  const sorted = sortPinnedThreadsForSidebar(pinned).concat(sortThreads(unpinned, input.sortOrder));
   const rows: ProjectThreadRow[] = sorted.map((thread) => ({
     thread,
     key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
     lines: [],
   }));
-  const ordered = input.traditional ? nestThreads(rows) : rows;
+  const groups = new Map<ProjectThreadRow, ProjectThreadRow[]>();
+  const ordered = input.traditional ? nestThreads(rows, groups) : rows;
   const renderedThreads: ProjectThreadRow[] = [];
   const hiddenThreads: ProjectThreadRow[] = [];
   const selected = new Set<ProjectThreadRow>();
@@ -80,31 +107,90 @@ export function projectThreadList(input: {
     }
   }
 
+  const rendered = new Set<ProjectThreadRow>();
+  const toggles = new Map<ProjectThreadRow, SubagentToggle>();
+  const folded = new Map<ProjectThreadRow, SubagentToggle>();
   const lastChild = new Map<ProjectThreadRow, ProjectThreadRow>();
-  for (const [index, row] of ordered.entries()) {
-    const visible = input.projectExpanded && (input.listExpanded || index < input.previewCount);
-    if (!visible && !selected.has(row)) {
+  let hasOverflowingThreads = false;
+  let projectIndex = 0;
+  for (const row of ordered) {
+    // A folded branch includes all its descendants, including any forks.
+    const hiddenBy = folded.get(row) ?? (row.parent && folded.get(row.parent));
+    if (hiddenBy) {
+      folded.set(row, hiddenBy);
+      hiddenBy.hidden.push(row.thread);
+      continue;
+    }
+
+    // Attached subagents share their parent's project slot. Expanding them must
+    // neither evict other threads nor depend on the project's Show more button.
+    const inPreview =
+      row.parent && row.thread.lineage.relationshipToParent === "subagent"
+        ? rendered.has(row.parent)
+        : projectIndex++ < input.previewCount || row.thread.pinnedAt != null;
+    if (!inPreview && !selected.has(row)) hasOverflowingThreads = true;
+    if (!(input.projectExpanded && (input.listExpanded || inPreview)) && !selected.has(row)) {
       hiddenThreads.push(row);
       continue;
     }
     renderedThreads.push(row);
+    rendered.add(row);
     if (row.parent && input.projectExpanded) lastChild.set(row.parent, row);
+
+    const agents = groups.get(row);
+    if (!agents || !input.projectExpanded) continue;
+    const toggle: SubagentToggle = {
+      parentKey: row.key,
+      title: row.thread.title,
+      expanded: input.expandedSubagents?.has(row.key) ?? false,
+      hidden: [],
+      lines: [],
+    };
+    toggles.set(row, toggle);
+    if (toggle.expanded) continue;
+    // Reserve a slot for the open thread (or its ancestor) when it falls below the cut.
+    const keepActive = agents.some(
+      (agent, index) => index >= SUBAGENT_LIMIT && selected.has(agent),
+    );
+    for (let i = SUBAGENT_LIMIT - Number(keepActive); i < agents.length; i++) {
+      const agent = agents[i]!;
+      if (!selected.has(agent)) folded.set(agent, toggle);
+    }
   }
-  // End each connector at its last visible child, even in a shortened list.
+
+  // A toggle is the final child of its parent, after any nested groups.
+  const items: (ProjectThreadRow | SubagentToggle)[] = [];
   for (const row of renderedThreads) {
     if (row.parent && input.projectExpanded) {
       row.lines = [
         ...row.parent.lines.slice(-2),
-        { parentKey: row.parent.key, continues: lastChild.get(row.parent) !== row },
+        {
+          parentKey: row.parent.key,
+          continues: toggles.has(row.parent) || lastChild.get(row.parent) !== row,
+        },
       ];
+    }
+    items.push(row);
+    if (lastChild.has(row)) continue;
+    let child = row;
+    while (child.parent && lastChild.get(child.parent) === child) {
+      const toggle = toggles.get(child.parent);
+      if (toggle) {
+        toggle.lines = [
+          ...child.parent.lines.slice(-2),
+          { parentKey: child.parent.key, continues: false },
+        ];
+        items.push(toggle);
+      }
+      child = child.parent;
     }
   }
   return {
-    orderedProjectThreadKeys: ordered.map((row) => row.key),
+    threadCount: ordered.length,
+    orderedProjectThreadKeys: renderedThreads.map((row) => row.key),
     renderedThreads,
+    items,
     hiddenThreads,
-    hasOverflowingThreads: input.listExpanded
-      ? ordered.length > input.previewCount
-      : hiddenThreads.length > 0,
+    hasOverflowingThreads,
   };
 }
