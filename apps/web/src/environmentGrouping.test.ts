@@ -441,6 +441,29 @@ describe("environment grouping", () => {
     ).toEqual([updated, first, newest]);
   });
 
+  it("shortens repository labels in the Traditional list and visibility menu only", () => {
+    const groups = buildSidebarProjectSnapshots({
+      projects: [
+        makeProject({ title: "example/shared-repo", repositoryIdentity }),
+        makeProject({
+          title: "example/shared-repo",
+          environmentId: remoteEnvironmentId,
+          repositoryIdentity,
+        }),
+      ],
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    });
+    const { availableProjects, visibleProjects } = sidebarProjectVisibility(groups, [], true);
+    expect(availableProjects[0]?.displayName).toBe("shared-repo");
+    expect(visibleProjects[0]?.displayName).toBe("shared-repo");
+    expect(visibleProjects[0]?.projectKey).toBe(groups[0]?.projectKey);
+    expect(sidebarProjectVisibility(groups, [], false).visibleProjects[0]?.displayName).toBe(
+      "example/shared-repo",
+    );
+  });
+
   it("keeps hidden groups available to restore while excluding archived projects", () => {
     const groups = buildSidebarProjectSnapshots({
       projects: [

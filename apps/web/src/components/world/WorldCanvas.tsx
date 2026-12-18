@@ -2,6 +2,7 @@ import { Canvas, events, type ThreeEvent, useFrame, useThree } from "@react-thre
 import { PlusIcon, SquareTerminalIcon } from "lucide-react";
 import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { fileBasename } from "@t3tools/shared/path";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { isProviderNativeSubagentThread, type ScopedThreadRef } from "@t3tools/contracts";
 import {
@@ -238,7 +239,7 @@ export default function WorldCanvas(props: {
     );
     // Signs are read at a glance: "owner/repo" groups show just the repo.
     const title = (group: (typeof groups)[number]) =>
-      mainland.has(group.key) ? "Mainland" : group.label.slice(group.label.lastIndexOf("/") + 1);
+      mainland.has(group.key) ? "Mainland" : fileBasename(group.label);
     // The mainland leads every list, then islands line up by the name on their sign.
     const sorted = groups.toSorted(
       (a, b) =>

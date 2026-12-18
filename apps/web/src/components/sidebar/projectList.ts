@@ -1,3 +1,4 @@
+import { fileBasename } from "@t3tools/shared/path";
 import { getProjectOrderKey } from "../../logicalProject";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import type { Project } from "../../types";
@@ -35,7 +36,12 @@ export function sidebarProjectVisibility(
 ) {
   if (!traditional) return { availableProjects: projects, visibleProjects: projects };
 
-  const availableProjects = projects.filter((project) => !project.archived);
+  const availableProjects = projects
+    .filter((project) => !project.archived)
+    .map((project) => {
+      const displayName = fileBasename(project.displayName);
+      return displayName === project.displayName ? project : { ...project, displayName };
+    });
   const hidden = new Set(hiddenKeys);
   const visibleProjects = hidden.size
     ? availableProjects.filter((project) => !hidden.has(project.projectKey))

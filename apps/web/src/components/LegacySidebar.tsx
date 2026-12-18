@@ -1,5 +1,3 @@
-import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
-import { resolveThreadCurrentPullRequestLink } from "@t3tools/shared/threadPullRequests";
 import { Spinner } from "~/components/ui/spinner";
 import {
   ArchiveIcon,
@@ -16,14 +14,10 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import {
-  ChangeRequestStatusIcon,
-  prStatusIndicator,
-  PrStatusTooltipContent,
   terminalStatusFromRunningIds,
   synchronizeTerminalPulse,
   ThreadStatusLabel,
   ThreadWorktreeIndicator,
-  useLinkedThreadPullRequest,
 } from "./ThreadStatusIndicators";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
@@ -88,7 +82,6 @@ import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isMacPlatform } from "../lib/utils";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
-import { getTriggerDisplayModelLabel } from "./chat/providerIconUtils";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import {
   readEnvironmentSupportsPinning,
@@ -209,9 +202,13 @@ import {
 } from "./Sidebar.logic";
 import { threadPinMenuItem } from "./threadActionMenu.logic";
 import { orderSidebarProjects, sidebarProjectVisibility } from "./sidebar/projectList";
+import {
+  CompactThreadPullRequest,
+  ProjectThreadPullRequests,
+  ThreadProviderIcon,
+} from "./sidebar/ProjectThreadDetails";
 import { ProjectVisibilityMenu } from "./sidebar/ProjectVisibilityMenu";
 import { projectThreadList, type ProjectThreadRow } from "./sidebar/projectThreadList";
-import { worktreeLabel } from "./world/worktreeLabel";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useIsMobile } from "~/hooks/useMediaQuery";
@@ -230,7 +227,6 @@ import {
   type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
-import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 const SIDEBAR_SORT_LABELS: Record<SidebarProjectSortOrder, string> = {
   updated_at: "Last user message",
   created_at: "Created at",
@@ -535,19 +531,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       lastVisitedAt,
     },
   });
-  const linkedPullRequestStatus = useLinkedThreadPullRequest(
-    thread.environmentId,
-    thread.linkedPullRequest,
-    leaseLiveStatus,
-    thread.pullRequests,
-    thread.branchPullRequest,
-  );
-  const pr = linkedPullRequestStatus?.pr ?? null;
-  const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
-  const currentLinkedPr = supportsMultiplePullRequests
-    ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
-    : null;
-  const prStatus = prStatusIndicator(pr, linkedPullRequestStatus?.sourceControlProvider);
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds);
   const isConfirmingArchive = canOperateThread && confirmingArchiveThreadKey === threadKey;
   const threadMetaClassName = isConfirmingArchive
@@ -600,6 +583,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
   const handleRowKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
+      if (event.target !== event.currentTarget) return;
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
       navigateToThread(threadRef);
@@ -658,26 +642,16 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
   const handlePrClick = useCallback(
     (event: React.MouseEvent<HTMLAnchorElement>) => {
-      const url = prStatus?.url ?? currentLinkedPr?.url;
-      if (!url) return;
       const openedInRightPanel = openPrLink(
         event,
-        url,
+        event.currentTarget.href,
         openPullRequestsInRightPanel ? threadRef : undefined,
       );
       if (openedInRightPanel && openPullRequestsInRightPanel && !isActive) {
         navigateToThread(threadRef);
       }
     },
-    [
-      isActive,
-      navigateToThread,
-      openPrLink,
-      openPullRequestsInRightPanel,
-      prStatus,
-      currentLinkedPr,
-      threadRef,
-    ],
+    [isActive, navigateToThread, openPrLink, openPullRequestsInRightPanel, threadRef],
   );
   const handleRenameInputRef = useCallback(
     (element: HTMLInputElement | null) => {
@@ -768,58 +742,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
 
   const traditional = props.treeLines !== null;
-  const pullRequest = (
-    <>
-      {prStatus && pr && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <a
-                href={prStatus.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={prStatus.tooltip}
-                className={`inline-flex items-center justify-center ${prStatus.colorClass} cursor-pointer rounded-sm outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring`}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={handlePrClick}
-              >
-                <ChangeRequestStatusIcon state={pr.state} isDraft={pr.isDraft} className="size-3" />
-              </a>
-            }
-          />
-          <TooltipPopup side="top">
-            <PrStatusTooltipContent status={prStatus} />
-          </TooltipPopup>
-        </Tooltip>
-      )}
-      {!pr && currentLinkedPr ? (
-        <a
-          href={currentLinkedPr.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={handlePrClick}
-          className="text-muted-foreground"
-          aria-label={`PR #${currentLinkedPr.number}, status pending`}
-        >
-          <PullRequestGlyph.pullRequest className="size-3" />
-        </a>
-      ) : null}
-    </>
-  );
-  const details = useMemo(() => {
-    if (!traditional) return null;
-    const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-    const model = environment?.serverConfig?.providers
-      .find((provider) => provider.instanceId === instanceId)
-      ?.models.find((entry) => entry.slug === thread.modelSelection.model);
-    const label = model ? getTriggerDisplayModelLabel(model) : thread.modelSelection.model;
-    return [thread.branch ?? worktreeLabel(thread), label].filter(Boolean).join(" · ");
-  }, [traditional, environment?.serverConfig, thread]);
-
   return (
     <SidebarMenuSubItem
-      ref={rowRef}
+      ref={traditional ? undefined : rowRef}
       className="w-full"
       data-thread-item
       {...fileDropHandlers}
@@ -873,7 +798,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               )}
             />
           )}
-          {!traditional && pullRequest}
+          {!traditional && (
+            <CompactThreadPullRequest
+              thread={thread}
+              leaseLiveStatus={leaseLiveStatus}
+              onOpen={handlePrClick}
+            />
+          )}
           {!traditional && threadStatus && <ThreadStatusLabel status={threadStatus} />}
           {canOperateThread && renamingThreadKey === threadKey ? (
             <input
@@ -926,7 +857,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               : "ml-auto shrink-0",
           )}
         >
-          {traditional && pullRequest}
+          {traditional && (
+            <>
+              <ThreadProviderIcon
+                thread={thread}
+                providers={environment?.serverConfig?.providers}
+              />
+              <ProjectThreadPullRequests links={thread.pullRequests} onOpen={handlePrClick} />
+            </>
+          )}
           {canOperatePreview && discoveredPorts.length > 0 && (
             <Tooltip>
               <TooltipTrigger
@@ -947,7 +886,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               </TooltipPopup>
             </Tooltip>
           )}
-          <ThreadWorktreeIndicator thread={thread} />
+          {!traditional && <ThreadWorktreeIndicator thread={thread} />}
           {terminalStatus && (
             <Tooltip>
               <TooltipTrigger
@@ -967,17 +906,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               <TooltipPopup side="top">{terminalStatus.label}</TooltipPopup>
             </Tooltip>
           )}
-          {traditional && (
-            <Tooltip>
-              <TooltipTrigger render={<span className="min-w-0 flex-1 truncate">{details}</span>} />
-              <TooltipPopup side="top">{details}</TooltipPopup>
-            </Tooltip>
-          )}
           <div
             className={
               traditional
                 ? cn(
-                    "relative flex h-4 shrink-0 items-center justify-end",
+                    "relative ml-auto flex h-4 shrink-0 items-center justify-end",
                     isConfirmingArchive ? "w-16" : "min-w-6",
                   )
                 : `flex min-w-12 justify-end ${
@@ -2655,7 +2588,12 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
             </span>
           )}
           <span className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="truncate text-sm font-medium text-sidebar-foreground/90">
+            <span
+              className={cn(
+                "truncate text-sm text-sidebar-foreground/90",
+                props.traditional ? "font-semibold" : "font-medium",
+              )}
+            >
               {project.displayName}
             </span>
             {props.traditional && !projectExpanded && threadCount > 0 ? (
