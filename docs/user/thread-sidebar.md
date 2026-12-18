@@ -4,10 +4,17 @@ Use a new thread for a separate task. Choose **New worktree** when its code chan
 need a separate branch and working directory.
 
 In [Traditional mode](world.md#switch-between-world-and-traditional-modes), expand
-a project to find its threads. Forks and subagents appear under their parent.
-Choose **Show more** to see the rest of the project. Collapsing the project
-keeps your open thread visible. The instructions below for dragging threads
-between sections apply to the flat list in narrow windows.
+a project to find its threads. Drag project names to reorder them. New activity
+keeps that order. Use the eye icon beside **Projects** to hide or restore projects
+on this device. Hiding a project leaves its threads and World island available.
+
+Forks and subagents appear under their parent.
+Each thread shows up to three subagents by default. Choose **Show more** beneath
+them to see the rest, or **Show less** to collapse the group. The open subagent
+stays visible. The project's own **Show more** reveals other threads without
+expanding their subagent groups. Collapsing the project keeps your open thread
+visible. The instructions below for dragging threads between sections apply to
+the flat list in narrow windows.
 
 ## Start a thread
 
@@ -72,7 +79,10 @@ and worktree while you stay in the new thread composer. This requires a Git proj
 
 ## Pin and reorder threads
 
-Pin a thread from its menu to keep it above your active work.
+Choose **Pin thread** from a thread’s menu to keep it above your active work.
+In Traditional mode, pins appear at the top of their project, even when the
+list is shortened. Pinning a subthread moves it and its children to the top.
+Choose **Unpin thread** to return it to its usual place.
 
 On web and desktop, unpinning, settling, snoozing, and archiving a thread each show
 a notification with **Undo** for five seconds. Undo restores the thread's previous
