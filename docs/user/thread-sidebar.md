@@ -3,6 +3,12 @@
 Use a new thread for a separate task. Choose **New worktree** when its code changes
 need a separate branch and working directory.
 
+In [Traditional mode](world.md#switch-between-world-and-traditional-modes), expand
+a project to find its threads. Forks and subagents appear under their parent.
+Choose **Show more** to see the rest of the project. Collapsing the project
+keeps your open thread visible. The instructions below for dragging threads
+between sections apply to the flat list in narrow windows.
+
 ## Start a thread
 
 On web and desktop, a new thread keeps the current project and carries your model

@@ -74,15 +74,26 @@ choose **Break out subagents**. Only finished subagents break out, and they stay
 out. A subagent the provider started by itself, such as one from Claude's Agent
 tool, still cannot take messages.
 
+## Switch between World and Traditional modes
+
+Web and desktop open in World mode by default. Choose **Traditional mode** beside
+Settings to keep the [thread list](thread-sidebar.md) on the left and your chat
+and [surfaces](surfaces.md) on the right. The usage bar moves below the workspace.
+Choose **World mode** below the chat to return to the map. You can also switch
+from the command palette. Your open thread stays selected and the app remembers
+your choice on this device.
+
+Phones and narrow windows use the thread list. Widen the window to return to
+your chosen mode.
+
 ## Open the world
 
-The world is where your threads live: it fills the window, with no sidebar. Use
+The map fills the window. Use
 the search button at the top left, or the command palette, to find a thread,
 project or page, and the gear at the top right for Settings. In the desktop app, an
-**Update** button shows beside the gear when a new version is out; click it to
+**Update** button appears when a new version is out; click it to
 download, then again to restart. Settings opens over the
-map, and closing it with `Esc` puts you back where you were. On a phone or a narrow
-window, threads show in the regular list instead, where the map would not fit.
+map, and closing it with `Esc` puts you back where you were.
 
 Hover an island to see each character's thread title above its head; the one
 under the pointer shows its full title. A resting agent's tag also shows how
@@ -168,7 +179,7 @@ are done, have nothing running, and whose last reply you have seen. Subagents
 go with their agent. Restore one from the island's **Restore archived agent…**
 or **Settings → Archived**.
 
-The pill beside the Settings gear shows how much subscription quota is left
+The usage bar shows how much subscription quota is left
 for each provider, pooled across your accounts as in **Usage → Limits**, with the
 time until the next reset hands quota back. When the window is narrow it drops
 the reset times, then the percentages, then shortens labels to initials, and

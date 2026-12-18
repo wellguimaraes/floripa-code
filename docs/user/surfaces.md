@@ -33,17 +33,16 @@ copy that ships with Floripa Code. Go needs `gopls` on the server's machine:
 
 ## Agents in the worktree
 
-The rail on the chat's left edge lists the agents working in the same
-worktree. Choose one to switch chats; the panel stays as it is. The worktree
-name in the chat's header shows its branch when that differs, and its menu
-jumps to the project's other worktrees. In the world, the map shows the agents
-instead, and the worktree's name heads the chat's frame.
+Choose a thread in the sidebar in Traditional mode or an agent on the map in
+World mode. Threads in the same worktree share the panel. Use the worktree
+menu in the chat header to jump to another worktree in the project.
 
 ## Collapse the chat
 
-The button at the top of the agent rail (in the world, at the top left of the
-chat's frame), or `mod+\`, collapses the chat so the surfaces take its place.
-While it is collapsed no agent is selected; choose one to bring the chat back.
+Press `mod+\` to let surfaces fill the workspace. Press it again to bring
+the chat back. In Traditional mode, you can also use **Maximize panel** and
+**Restore panel size** while the panel is open. In World mode, use the button
+at the top left of the chat frame.
 
 ## What changes when an agent leaves
 
