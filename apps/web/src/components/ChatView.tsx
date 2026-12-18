@@ -303,7 +303,6 @@ import { PullRequestDetailPanel } from "./pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "./pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "./pullRequest/PullRequestsUnavailableState";
 import { RightPanelTabs, RightPanelTypeRail } from "./RightPanelTabs";
-import { WorktreeAgentRail } from "./chat/WorktreeAgentRail";
 import { isInsideWorldBubble } from "./world/BubbleComposer";
 import { WorldChatFrameHeader } from "./world/WorldChatFrameHeader";
 import { WorldFrameActions } from "./world/WorldFrameActions";
@@ -5684,18 +5683,6 @@ export default function ChatView(props: ChatViewProps) {
     if (!rightPanelOpen) store.show(activeThreadRef);
     store.setMaximized(activeThreadRef, true);
   }, [activeThreadRef, rightPanelMaximized, rightPanelOpen, shouldUsePlanSidebarSheet]);
-  const selectWorktreeAgent = useCallback(
-    (ref: ScopedThreadRef) => {
-      // Threads in one checkout share the panel, so expanding the chat here expands it there.
-      if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
-      if (ref.threadId === activeThreadRef?.threadId) return;
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(ref),
-      });
-    },
-    [activeThreadRef, navigate],
-  );
   const cleanupRightPanelSurfaces = useCallback(
     (surfaces: readonly RightPanelSurface[]) => {
       if (!activeThreadRef) return;
@@ -11265,15 +11252,6 @@ export default function ChatView(props: ChatViewProps) {
     ...(activeProjectIsScratch ? { neverAvailable: SCRATCH_NEVER_AVAILABLE_TYPES } : {}),
   };
   const activeRightPanelType = selectActiveRightPanelType(rightPanelState);
-  const startAgentInWorktree =
-    activeProjectRef && activeWorktreeScope
-      ? () =>
-          void handleNewThread(activeProjectRef, {
-            branch: activeThread.branch,
-            worktreePath: activeWorktreeScope.worktreePath,
-            envMode: activeWorktreeScope.worktreePath ? "worktree" : "local",
-          })
-      : null;
   const chatHeader = (
     <ChatHeader
       activeThreadEnvironmentId={activeThread.environmentId}
@@ -11395,19 +11373,6 @@ export default function ChatView(props: ChatViewProps) {
           </WizardPopup>
         </Dialog>
         {rightPanelControlsAtRoot && !worldChatShown ? panelLayoutControls : null}
-        {/* The world's map shows the agents itself. */}
-        {activeThreadRef && !shouldUsePlanSidebarSheet && !worldChatShown ? (
-          <WorktreeAgentRail
-            activeThreadRef={activeThreadRef}
-            activeThreadTitle={activeThread.title}
-            scope={activeWorktreeScope}
-            chatCollapsed={rightPanelMaximized}
-            onToggleChat={toggleChatCollapsed}
-            onSelectThread={selectWorktreeAgent}
-            onNewThread={startAgentInWorktree}
-            className="border-border border-r pt-(--workspace-topbar-height)"
-          />
-        ) : null}
         <div
           className={cn(
             // Collapsed, the right panel's width takes the whole row and this column fills nothing.

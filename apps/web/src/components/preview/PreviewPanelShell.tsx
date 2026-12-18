@@ -125,9 +125,8 @@ function PreviewPanelShellFrame(
       ref={hostRef}
       className={cn(
         "relative flex h-full min-h-0 min-w-0 max-w-full flex-col self-stretch bg-background",
-        // Only this width animates; the sibling column fills the rest of the row. Maximized, the
-        // width is the whole row, shrinking past siblings like the chat's agent rail, and nothing
-        // sits beside the panel to rule off.
+        // Only the panel width animates. The chat fills the remaining space until
+        // the panel takes the whole row and no longer needs a divider.
         !isInline ? "w-full" : !maximized && "border-l border-border",
         collapsible &&
           "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
