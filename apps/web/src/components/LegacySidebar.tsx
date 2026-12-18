@@ -205,7 +205,7 @@ import { threadPinMenuItem } from "./threadActionMenu.logic";
 import { orderSidebarProjects, sidebarProjectVisibility } from "./sidebar/projectList";
 import {
   CompactThreadPullRequest,
-  ProjectThreadPullRequests,
+  ProjectThreadDetails,
   ThreadProviderIcon,
 } from "./sidebar/ProjectThreadDetails";
 import {
@@ -869,9 +869,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               : "ml-auto shrink-0",
           )}
         >
-          {traditional && (
-            <ProjectThreadPullRequests links={thread.pullRequests} onOpen={handlePrClick} />
-          )}
+          {traditional && <ProjectThreadDetails thread={thread} onOpen={handlePrClick} />}
           {canOperatePreview && discoveredPorts.length > 0 && (
             <Tooltip>
               <TooltipTrigger
