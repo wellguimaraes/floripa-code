@@ -2344,7 +2344,7 @@ function LegacyFeaturesSection() {
             />
             <SettingsRow
               {...searchableSetting("legacy-sidebar")}
-              description="Restore per-project thread trees instead of the default flat sidebar."
+              description="Use the compact project list with one line per thread."
               control={
                 <Switch
                   checked={settings.legacySidebarEnabled}

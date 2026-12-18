@@ -31,7 +31,7 @@ import {
   usePanelAnimationSettings,
   usePanelNavigationSuppression,
 } from "../panelAnimations";
-import LegacyThreadSidebar from "./LegacySidebar";
+import ProjectSidebar from "./LegacySidebar";
 import { useThreadVisitedMigration } from "../hooks/useThreadVisitedMigration";
 import ThreadSidebar from "./Sidebar";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
@@ -237,7 +237,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
   useThreadVisitedMigration();
   const pathname = useLocation({ select: (location) => location.pathname });
   // The route identifies the map before its lazy chunk loads.
-  const { viewMode, target: worldTarget } = useWorkspaceRoute();
+  const { viewMode, traditionalEnabled, target: worldTarget } = useWorkspaceRoute();
   const worldMode = viewMode === "world";
   // The world's chat frame stays up from one agent to the next, so switching agents is not
   // a navigation: the frame and its surfaces animate to the next agent's widths.
@@ -353,7 +353,11 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
             </>
           ) : (
             <SidebarFolderDrop>
-              {legacySidebarEnabled ? <LegacyThreadSidebar /> : <ThreadSidebar />}
+              {traditionalEnabled || legacySidebarEnabled ? (
+                <ProjectSidebar traditional={!legacySidebarEnabled} />
+              ) : (
+                <ThreadSidebar />
+              )}
             </SidebarFolderDrop>
           )}
           {worldShown ? null : <SidebarRail onDoubleClick={resetSidebarWidth} />}

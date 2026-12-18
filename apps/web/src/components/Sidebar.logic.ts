@@ -625,6 +625,8 @@ export interface ThreadStatusPill {
   label:
     | "Working"
     | "Connecting"
+    | "Failed"
+    | "Limited"
     | "Completed"
     | "Pending Approval"
     | "Awaiting Input"
@@ -638,6 +640,8 @@ export interface ThreadStatusPill {
 const THREAD_STATUS_PRIORITY: Record<ThreadStatusPill["label"], number> = {
   "Pending Approval": 5,
   "Awaiting Input": 4,
+  Failed: 4,
+  Limited: 4,
   Working: 3,
   Connecting: 3,
   Waiting: 2.5,
@@ -1178,6 +1182,16 @@ export function resolveThreadStatusPill(input: {
       label: "Awaiting Input",
       colorClass: "text-indigo-600 dark:text-indigo-300/90",
       dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
+      pulse: false,
+    };
+  }
+
+  if (thread.runtime?.status === "failed") {
+    const limited = thread.runtime.lastErrorClass === "usage_limit";
+    return {
+      label: limited ? "Limited" : "Failed",
+      colorClass: limited ? "text-warning-foreground" : "text-error",
+      dotClass: limited ? "bg-warning" : "bg-destructive",
       pulse: false,
     };
   }

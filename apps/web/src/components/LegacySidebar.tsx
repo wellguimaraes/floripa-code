@@ -5,6 +5,8 @@ import {
   ArchiveIcon,
   ArrowUpDownIcon,
   ChevronRightIcon,
+  CheckIcon,
+  CircleIcon,
   FolderPlusIcon,
   Globe2Icon,
   SearchIcon,
@@ -86,11 +88,11 @@ import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isMacPlatform } from "../lib/utils";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
+import { getTriggerDisplayModelLabel } from "./chat/providerIconUtils";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import {
   readThreadShell,
   useProjects,
-  useThreadShells,
   useVisibleThreadShells,
   useThreadShellsForProjectRefs,
 } from "../state/entities";
@@ -196,7 +198,6 @@ import {
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   resolveProjectStatusIndicator,
-  resolveThreadRowClassName,
   resolveThreadLastVisitedAt,
   resolveThreadStatusPill,
   orderItemsByPreferredIds,
@@ -206,7 +207,8 @@ import {
   useThreadJumpHintVisibility,
   ThreadStatusPill,
 } from "./Sidebar.logic";
-import { sortThreads } from "../lib/threadSort";
+import { projectThreadList, type ProjectThreadRow } from "./sidebar/projectThreadList";
+import { worktreeLabel } from "./world/worktreeLabel";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useIsMobile } from "~/hooks/useMediaQuery";
@@ -324,6 +326,7 @@ function buildThreadJumpLabelMap(input: {
 }
 
 interface SidebarThreadRowProps {
+  treeLines: ProjectThreadRow["lines"] | null;
   thread: SidebarThreadSummary;
   orderedProjectThreadKeys: readonly string[];
   isActive: boolean;
@@ -725,6 +728,56 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     [attemptArchiveThread, threadRef],
   );
 
+  const traditional = props.treeLines !== null;
+  const pullRequest = (
+    <>
+      {prStatus && pr && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <a
+                href={prStatus.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={prStatus.tooltip}
+                className={`inline-flex items-center justify-center ${prStatus.colorClass} cursor-pointer rounded-sm outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring`}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={handlePrClick}
+              >
+                <ChangeRequestStatusIcon state={pr.state} isDraft={pr.isDraft} className="size-3" />
+              </a>
+            }
+          />
+          <TooltipPopup side="top">
+            <PrStatusTooltipContent status={prStatus} />
+          </TooltipPopup>
+        </Tooltip>
+      )}
+      {!pr && currentLinkedPr ? (
+        <a
+          href={currentLinkedPr.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={handlePrClick}
+          className="text-muted-foreground"
+          aria-label={`PR #${currentLinkedPr.number}, status pending`}
+        >
+          <PullRequestGlyph.pullRequest className="size-3" />
+        </a>
+      ) : null}
+    </>
+  );
+  const details = useMemo(() => {
+    if (!traditional) return null;
+    const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+    const model = environment?.serverConfig?.providers
+      .find((provider) => provider.instanceId === instanceId)
+      ?.models.find((entry) => entry.slug === thread.modelSelection.model);
+    const label = model ? getTriggerDisplayModelLabel(model) : thread.modelSelection.model;
+    return [thread.branch ?? worktreeLabel(thread), label].filter(Boolean).join(" · ");
+  }, [traditional, environment?.serverConfig, thread]);
+
   return (
     <SidebarMenuSubItem
       ref={rowRef}
@@ -734,23 +787,33 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       onMouseLeave={handleMouseLeave}
       onBlurCapture={handleBlurCapture}
     >
-      {/* A thread row is the legacy sidebar's own control (a focusable div that hosts nested
-          links and buttons), not a SidebarMenuSubButton, so it owns its look here. */}
+      {/* Nested links and actions keep their own keyboard behavior inside this row. */}
       <div
         role="button"
         tabIndex={0}
         data-active={isActive}
+        aria-current={isActive ? "page" : undefined}
         data-slot="sidebar-menu-sub-button"
         data-sidebar="menu-sub-button"
         data-size="sm"
         data-testid={`thread-row-${thread.id}`}
+        style={
+          props.treeLines
+            ? { paddingLeft: `calc(var(--thread-indent) + ${props.treeLines.length * 1.125}rem)` }
+            : undefined
+        }
         className={cn(
-          "relative isolate flex h-8 w-full min-w-0 cursor-pointer select-none items-center gap-2 overflow-hidden rounded-md px-2 text-left text-xs outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring group-data-[collapsible=icon]:hidden [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-muted-foreground",
+          "relative isolate flex w-full min-w-0 cursor-pointer select-none overflow-hidden text-left text-xs outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring group-data-[collapsible=icon]:hidden [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-muted-foreground",
+          traditional
+            ? "h-13 flex-col justify-center gap-0.5 rounded-lg pr-2.5"
+            : "h-8 items-center gap-2 rounded-md px-2",
           isActive
             ? "bg-sidebar-row-active font-medium text-sidebar-foreground hover:bg-sidebar-row-active"
             : isSelected
               ? "bg-sidebar-row-selected text-sidebar-foreground hover:bg-sidebar-row-active"
-              : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+              : traditional
+                ? "text-sidebar-foreground/90 hover:bg-sidebar-row-hover"
+                : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
           isFileDragOver && "ring-1 ring-inset ring-primary/70",
         )}
         onClick={handleRowClick}
@@ -758,47 +821,36 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         onKeyDown={handleRowKeyDown}
         onContextMenu={handleRowContextMenu}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
-          {prStatus && pr && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <a
-                    href={prStatus.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={prStatus.tooltip}
-                    className={`inline-flex items-center justify-center ${prStatus.colorClass} cursor-pointer rounded-sm outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring`}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={handlePrClick}
-                  >
-                    <ChangeRequestStatusIcon
-                      state={pr.state}
-                      isDraft={pr.isDraft}
-                      className="size-3"
-                    />
-                  </a>
-                }
-              />
-              <TooltipPopup side="top">
-                <PrStatusTooltipContent status={prStatus} />
-              </TooltipPopup>
-            </Tooltip>
+        {props.treeLines && props.treeLines.length > 0 ? (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-y-0 left-(--thread-indent) flex text-sidebar-foreground/25"
+          >
+            {props.treeLines.map(({ parentKey, continues }, index, lines) => (
+              <span
+                key={parentKey}
+                className={cn("relative w-4.5", continues && "border-l border-current")}
+              >
+                {index === lines.length - 1 ? (
+                  <span
+                    className={cn(
+                      "absolute top-0 left-0 h-4.5 w-3 border-b border-current",
+                      !continues && "rounded-bl border-l",
+                    )}
+                  />
+                ) : null}
+              </span>
+            ))}
+          </div>
+        ) : null}
+        <div
+          className={cn(
+            "flex min-w-0 items-center gap-1.5 text-left",
+            traditional ? "h-5" : "flex-1",
           )}
-          {!pr && currentLinkedPr ? (
-            <a
-              href={currentLinkedPr.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={handlePrClick}
-              className="text-muted-foreground"
-              aria-label={`PR #${currentLinkedPr.number}, status pending`}
-            >
-              <PullRequestGlyph.pullRequest className="size-3" />
-            </a>
-          ) : null}
-          {threadStatus && <ThreadStatusLabel status={threadStatus} />}
+        >
+          {!traditional && pullRequest}
+          {!traditional && threadStatus && <ThreadStatusLabel status={threadStatus} />}
           {canOperateThread && renamingThreadKey === threadKey ? (
             <input
               ref={handleRenameInputRef}
@@ -825,8 +877,32 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               <TooltipPopup side="top">{thread.title}</TooltipPopup>
             </Tooltip>
           )}
+          {traditional &&
+            (threadStatus ? (
+              <ThreadStatusLabel status={threadStatus} compact />
+            ) : thread.latestRun?.status === "completed" ? (
+              <CheckIcon
+                role="img"
+                aria-label="Completed"
+                className="size-3.5 shrink-0 text-secondary-label"
+              />
+            ) : (
+              <CircleIcon
+                role="img"
+                aria-label="Idle"
+                className="size-3 shrink-0 text-secondary-label/70"
+              />
+            ))}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <div
+          className={cn(
+            "flex items-center gap-1.5",
+            traditional
+              ? "h-4 min-w-0 text-2xs font-normal text-secondary-label"
+              : "ml-auto shrink-0",
+          )}
+        >
+          {traditional && pullRequest}
           {canOperatePreview && discoveredPorts.length > 0 && (
             <Tooltip>
               <TooltipTrigger
@@ -860,17 +936,30 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 }
               >
                 <TerminalIcon
-                  className={`size-3 ${terminalStatus.pulse ? "motion-safe:animate-status-pulse" : ""}`}
+                  className={`size-3 ${!traditional && terminalStatus.pulse ? "motion-safe:animate-status-pulse" : ""}`}
                   onAnimationStart={synchronizeTerminalPulse}
                 />
               </TooltipTrigger>
               <TooltipPopup side="top">{terminalStatus.label}</TooltipPopup>
             </Tooltip>
           )}
+          {traditional && (
+            <Tooltip>
+              <TooltipTrigger render={<span className="min-w-0 flex-1 truncate">{details}</span>} />
+              <TooltipPopup side="top">{details}</TooltipPopup>
+            </Tooltip>
+          )}
           <div
-            className={`flex min-w-12 justify-end ${
-              isRemoteThread ? "max-sm:min-w-24" : "max-sm:min-w-20"
-            }`}
+            className={
+              traditional
+                ? cn(
+                    "relative flex h-4 shrink-0 items-center justify-end",
+                    isConfirmingArchive ? "w-16" : "min-w-6",
+                  )
+                : `flex min-w-12 justify-end ${
+                    isRemoteThread ? "max-sm:min-w-24" : "max-sm:min-w-20"
+                  }`
+            }
           >
             {isConfirmingArchive ? (
               <button
@@ -960,11 +1049,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 ) : (
                   <span
                     className={`text-3xs tabular-nums ${
-                      isHighlighted ? "text-foreground" : "text-secondary-label"
+                      isHighlighted && !traditional ? "text-foreground" : "text-secondary-label"
                     }`}
                   >
                     {formatRelativeTimeLabel(
-                      thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
+                      traditional
+                        ? thread.updatedAt
+                        : (thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt),
                     )}
                   </span>
                 )}
@@ -978,12 +1069,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
 });
 
 interface SidebarProjectThreadListProps {
+  traditional: boolean;
   projectKey: string;
   projectExpanded: boolean;
   hasOverflowingThreads: boolean;
   hiddenThreadStatus: ThreadStatusPill | null;
   orderedProjectThreadKeys: readonly string[];
-  renderedThreads: readonly SidebarThreadSummary[];
+  renderedThreads: ReturnType<typeof projectThreadList>["renderedThreads"];
   showEmptyThreadState: boolean;
   shouldShowThreadPanel: boolean;
   isThreadListExpanded: boolean;
@@ -1070,13 +1162,17 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
     expandThreadListForProject,
     collapseThreadListForProject,
   } = props;
-  const showMoreButtonRender = useMemo(() => <button type="button" />, []);
-  const showLessButtonRender = useMemo(() => <button type="button" />, []);
+  const toggleButtonRender = useMemo(() => <button type="button" />, []);
 
+  const ThreadList = props.traditional ? "ul" : SidebarMenuSub;
   return (
-    <SidebarMenuSub
+    <ThreadList
       ref={attachThreadListAutoAnimateRef}
-      className="mx-0.5 my-0 w-full translate-x-0 overflow-hidden sm:mx-1"
+      className={
+        props.traditional
+          ? "flex w-full min-w-0 flex-col [--thread-indent:2.125rem]"
+          : "mx-0.5 my-0 w-full translate-x-0 overflow-hidden sm:mx-1"
+      }
     >
       {shouldShowThreadPanel && showEmptyThreadState ? (
         <SidebarMenuSubItem className="w-full" data-thread-selection-safe>
@@ -1089,10 +1185,10 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
         </SidebarMenuSubItem>
       ) : null}
       {shouldShowThreadPanel &&
-        renderedThreads.map((thread) => {
-          const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+        renderedThreads.map(({ thread, key: threadKey, lines }) => {
           return (
             <SidebarThreadRow
+              treeLines={props.traditional ? lines : null}
               key={threadKey}
               thread={thread}
               orderedProjectThreadKeys={orderedProjectThreadKeys}
@@ -1123,42 +1219,39 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
           );
         })}
 
-      {projectExpanded && hasOverflowingThreads && !isThreadListExpanded && (
+      {projectExpanded && hasOverflowingThreads && (
         <SidebarMenuSubItem className="w-full">
           <SidebarMenuSubButton
-            render={showMoreButtonRender}
+            render={toggleButtonRender}
             data-thread-selection-safe
             size="sm"
             onClick={() => {
-              expandThreadListForProject(projectKey);
+              if (isThreadListExpanded) collapseThreadListForProject(projectKey);
+              else expandThreadListForProject(projectKey);
             }}
           >
-            <span className="flex min-w-0 flex-1 items-center gap-2">
-              {hiddenThreadStatus && <ThreadStatusLabel status={hiddenThreadStatus} compact />}
-              <span>Show more</span>
+            <span
+              className={cn(
+                "flex min-w-0 flex-1 items-center gap-2",
+                props.traditional && "-ml-2 translate-x-px pl-(--thread-indent)",
+              )}
+            >
+              <span className={props.traditional ? "order-first" : "order-last"}>
+                {isThreadListExpanded ? "Show less" : "Show more"}
+              </span>
+              {!isThreadListExpanded && hiddenThreadStatus && (
+                <ThreadStatusLabel status={hiddenThreadStatus} compact />
+              )}
             </span>
           </SidebarMenuSubButton>
         </SidebarMenuSubItem>
       )}
-      {projectExpanded && hasOverflowingThreads && isThreadListExpanded && (
-        <SidebarMenuSubItem className="w-full">
-          <SidebarMenuSubButton
-            render={showLessButtonRender}
-            data-thread-selection-safe
-            size="sm"
-            onClick={() => {
-              collapseThreadListForProject(projectKey);
-            }}
-          >
-            <span>Show less</span>
-          </SidebarMenuSubButton>
-        </SidebarMenuSubItem>
-      )}
-    </SidebarMenuSub>
+    </ThreadList>
   );
 });
 
 interface SidebarProjectItemProps {
+  traditional: boolean;
   project: SidebarProjectSnapshot;
   isThreadListExpanded: boolean;
   activeRouteThreadKey: string | null;
@@ -1355,7 +1448,31 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     return counts;
   }, [memberProjectByScopedKey, project.memberProjects, projectThreads]);
 
-  const { projectStatus, visibleProjectThreads, orderedProjectThreadKeys } = useMemo(() => {
+  const { orderedProjectThreadKeys, renderedThreads, hiddenThreads, hasOverflowingThreads } =
+    useMemo(
+      () =>
+        projectThreadList({
+          threads: projectThreads,
+          sortOrder: threadSortOrder,
+          traditional: props.traditional,
+          projectExpanded,
+          previewCount: sidebarThreadPreviewCount,
+          listExpanded: isThreadListExpanded,
+          activeKey: activeRouteThreadKey,
+        }),
+      [
+        projectThreads,
+        threadSortOrder,
+        props.traditional,
+        projectExpanded,
+        sidebarThreadPreviewCount,
+        isThreadListExpanded,
+        activeRouteThreadKey,
+      ],
+    );
+  const showEmptyThreadState = projectExpanded && orderedProjectThreadKeys.length === 0;
+  const shouldShowThreadPanel = projectExpanded || renderedThreads.length > 0;
+  const { projectStatus, hiddenThreadStatus } = useMemo(() => {
     const lastVisitedAtByThreadKey = new Map(
       projectThreads.map((thread, index) => [
         scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
@@ -1373,95 +1490,22 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         },
       });
     };
-    const visibleProjectThreads = sortThreads(
-      projectThreads.filter((thread) => thread.archivedAt === null),
-      threadSortOrder,
-    );
-    const projectStatus = resolveProjectStatusIndicator(
-      visibleProjectThreads.map((thread) => resolveProjectThreadStatus(thread)),
-    );
     return {
-      orderedProjectThreadKeys: visibleProjectThreads.map((thread) =>
-        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-      ),
-      projectStatus,
-      visibleProjectThreads,
+      projectStatus: projectExpanded
+        ? null
+        : resolveProjectStatusIndicator(
+            projectThreads
+              .filter((thread) => thread.archivedAt === null)
+              .map(resolveProjectThreadStatus),
+          ),
+      hiddenThreadStatus:
+        projectExpanded && hasOverflowingThreads
+          ? resolveProjectStatusIndicator(
+              hiddenThreads.map(({ thread }) => resolveProjectThreadStatus(thread)),
+            )
+          : null,
     };
-  }, [projectThreads, threadLastVisitedAts, threadSortOrder]);
-  const pinnedCollapsedThread = useMemo(() => {
-    const activeThreadKey = activeRouteThreadKey ?? undefined;
-    if (!activeThreadKey || projectExpanded) {
-      return null;
-    }
-    return (
-      visibleProjectThreads.find(
-        (thread) =>
-          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === activeThreadKey,
-      ) ?? null
-    );
-  }, [activeRouteThreadKey, projectExpanded, visibleProjectThreads]);
-
-  const {
-    hasOverflowingThreads,
-    hiddenThreadStatus,
-    renderedThreads,
-    showEmptyThreadState,
-    shouldShowThreadPanel,
-  } = useMemo(() => {
-    const lastVisitedAtByThreadKey = new Map(
-      projectThreads.map((thread, index) => [
-        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-        resolveThreadLastVisitedAt(thread.lastVisitedAt, threadLastVisitedAts[index] ?? undefined),
-      ]),
-    );
-    const resolveProjectThreadStatus = (thread: SidebarThreadSummary) => {
-      const lastVisitedAt = lastVisitedAtByThreadKey.get(
-        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-      );
-      return resolveThreadStatusPill({
-        thread: {
-          ...thread,
-          ...(lastVisitedAt !== null && lastVisitedAt !== undefined ? { lastVisitedAt } : {}),
-        },
-      });
-    };
-    const hasOverflowingThreads = visibleProjectThreads.length > sidebarThreadPreviewCount;
-    const previewThreads =
-      isThreadListExpanded || !hasOverflowingThreads
-        ? visibleProjectThreads
-        : visibleProjectThreads.slice(0, sidebarThreadPreviewCount);
-    const visibleThreadKeys = new Set(
-      [...previewThreads, ...(pinnedCollapsedThread ? [pinnedCollapsedThread] : [])].map((thread) =>
-        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-      ),
-    );
-    const renderedThreads = pinnedCollapsedThread
-      ? [pinnedCollapsedThread]
-      : visibleProjectThreads.filter((thread) =>
-          visibleThreadKeys.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
-        );
-    const hiddenThreads = visibleProjectThreads.filter(
-      (thread) =>
-        !visibleThreadKeys.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
-    );
-    return {
-      hasOverflowingThreads,
-      hiddenThreadStatus: resolveProjectStatusIndicator(
-        hiddenThreads.map((thread) => resolveProjectThreadStatus(thread)),
-      ),
-      renderedThreads,
-      showEmptyThreadState: projectExpanded && visibleProjectThreads.length === 0,
-      shouldShowThreadPanel: projectExpanded || pinnedCollapsedThread !== null,
-    };
-  }, [
-    isThreadListExpanded,
-    pinnedCollapsedThread,
-    projectExpanded,
-    projectThreads,
-    sidebarThreadPreviewCount,
-    threadLastVisitedAts,
-    visibleProjectThreads,
-  ]);
+  }, [projectExpanded, projectThreads, threadLastVisitedAts, hiddenThreads, hasOverflowingThreads]);
 
   const handleProjectButtonClick = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -2454,11 +2498,24 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
           {...(isManualProjectSorting && dragHandleProps ? dragHandleProps.attributes : {})}
           {...(isManualProjectSorting && dragHandleProps ? dragHandleProps.listeners : {})}
           onPointerDownCapture={handleProjectButtonPointerDownCapture}
+          aria-expanded={projectExpanded}
           onClick={handleProjectButtonClick}
           onKeyDown={handleProjectButtonKeyDown}
           onContextMenu={handleProjectButtonContextMenu}
         >
-          {!projectExpanded && projectStatus ? (
+          {props.traditional ? (
+            <span className="relative flex size-4 shrink-0 items-center justify-center">
+              <span className="group-hover/project-header:opacity-0">
+                <ProjectFavicon project={project} />
+              </span>
+              <ChevronRightIcon
+                className={cn(
+                  "absolute size-3.5 opacity-0 group-hover/project-header:opacity-100",
+                  projectExpanded && "rotate-90",
+                )}
+              />
+            </span>
+          ) : !projectExpanded && projectStatus ? (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -2486,19 +2543,28 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
               }`}
             />
           )}
-          <span className="flex shrink-0">
-            <ProjectFavicon project={project} />
-          </span>
+          {!props.traditional && (
+            <span className="flex shrink-0">
+              <ProjectFavicon project={project} />
+            </span>
+          )}
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <span className="truncate text-sm font-medium text-sidebar-foreground/90">
               {project.displayName}
             </span>
-            {project.groupedProjectCount > 1 ? (
+            {props.traditional && !projectExpanded && orderedProjectThreadKeys.length > 0 ? (
+              <span className="shrink-0 text-xs font-normal tabular-nums text-secondary-label">
+                {orderedProjectThreadKeys.length}
+              </span>
+            ) : project.groupedProjectCount > 1 ? (
               <span className="shrink-0 text-secondary-label text-3xs">
                 {project.groupedProjectCount} projects
               </span>
             ) : null}
           </span>
+          {props.traditional && projectStatus && (
+            <ThreadStatusLabel status={projectStatus} compact />
+          )}
           {/* Keeps the name clear of the environment badge and new-thread button overlaid on
               the row's end (two slots on touch, where both stay visible). */}
           <span aria-hidden className="w-4 shrink-0 max-sm:w-10" />
@@ -2552,6 +2618,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       </div>
 
       <SidebarProjectThreadList
+        traditional={props.traditional}
         projectKey={project.projectKey}
         projectExpanded={projectExpanded}
         hasOverflowingThreads={hasOverflowingThreads}
@@ -2961,6 +3028,7 @@ function SortableProjectItem({
 }
 
 interface SidebarProjectsContentProps {
+  traditional: boolean;
   showArm64IntelBuildWarning: boolean;
   arm64IntelBuildWarningDescription: string | null;
   desktopUpdateButtonAction: "download" | "install" | "none";
@@ -3155,6 +3223,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
                   <SortableProjectItem key={project.projectKey} projectId={project.projectKey}>
                     {(dragHandleProps) => (
                       <SidebarProjectItem
+                        traditional={props.traditional}
                         project={project}
                         isThreadListExpanded={expandedThreadListsByProject.has(project.projectKey)}
                         activeRouteThreadKey={
@@ -3188,6 +3257,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
           <SidebarMenu ref={attachProjectListAutoAnimateRef}>
             {sortedProjects.map((project) => (
               <SidebarProjectListRow
+                traditional={props.traditional}
                 key={project.projectKey}
                 project={project}
                 isThreadListExpanded={expandedThreadListsByProject.has(project.projectKey)}
@@ -3222,7 +3292,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
   );
 });
 
-export default function LegacySidebar() {
+export default function ProjectSidebar({ traditional }: { traditional: boolean }) {
   const projects = useProjects();
   const sidebarThreads = useVisibleThreadShells();
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
@@ -3509,10 +3579,12 @@ export default function LegacySidebar() {
     [sidebarThreads],
   );
   const sortedProjects = useMemo(() => {
-    const sortableProjects = sidebarProjects.map((project) => ({
-      ...project,
-      id: project.projectKey,
-    }));
+    const sortableProjects = sidebarProjects
+      .filter((project) => !traditional || !project.archived)
+      .map((project) => ({
+        ...project,
+        id: project.projectKey,
+      }));
     const sortableThreads = visibleThreads.map((thread) => {
       const physicalKey =
         projectPhysicalKeyByScopedRef.get(
@@ -3537,47 +3609,29 @@ export default function LegacySidebar() {
     projectPhysicalKeyByScopedRef,
     sidebarProjectByKey,
     sidebarProjects,
+    traditional,
     visibleThreads,
   ]);
   const isManualProjectSorting = sidebarProjectSortOrder === "manual";
   const visibleSidebarThreadKeys = useMemo(
     () =>
       sortedProjects.flatMap((project) => {
-        const projectThreads = sortThreads(
-          (threadsByProjectKey.get(project.projectKey) ?? []).filter(
-            (thread) => thread.archivedAt === null,
+        const { renderedThreads } = projectThreadList({
+          threads: threadsByProjectKey.get(project.projectKey) ?? [],
+          sortOrder: sidebarThreadSortOrder,
+          traditional,
+          projectExpanded: resolveProjectExpanded(
+            projectExpandedById,
+            projectExpansionPreferenceKeys(project),
           ),
-          sidebarThreadSortOrder,
-        );
-        const projectExpanded = resolveProjectExpanded(
-          projectExpandedById,
-          projectExpansionPreferenceKeys(project),
-        );
-        const activeThreadKey = routeThreadKey ?? undefined;
-        const pinnedCollapsedThread =
-          !projectExpanded && activeThreadKey
-            ? (projectThreads.find(
-                (thread) =>
-                  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
-                  activeThreadKey,
-              ) ?? null)
-            : null;
-        const shouldShowThreadPanel = projectExpanded || pinnedCollapsedThread !== null;
-        if (!shouldShowThreadPanel) {
-          return [];
-        }
-        const isThreadListExpanded = expandedThreadListsByProject.has(project.projectKey);
-        const hasOverflowingThreads = projectThreads.length > sidebarThreadPreviewCount;
-        const previewThreads =
-          isThreadListExpanded || !hasOverflowingThreads
-            ? projectThreads
-            : projectThreads.slice(0, sidebarThreadPreviewCount);
-        const renderedThreads = pinnedCollapsedThread ? [pinnedCollapsedThread] : previewThreads;
-        return renderedThreads.map((thread) =>
-          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-        );
+          previewCount: sidebarThreadPreviewCount,
+          listExpanded: expandedThreadListsByProject.has(project.projectKey),
+          activeKey: routeThreadKey,
+        });
+        return renderedThreads.map((row) => row.key);
       }),
     [
+      traditional,
       sidebarThreadSortOrder,
       sidebarThreadPreviewCount,
       expandedThreadListsByProject,
@@ -3865,6 +3919,7 @@ export default function LegacySidebar() {
       <SidebarChromeHeader isElectron={isElectron} />
 
       <SidebarProjectsContent
+        traditional={traditional}
         showArm64IntelBuildWarning={showArm64IntelBuildWarning}
         arm64IntelBuildWarningDescription={arm64IntelBuildWarningDescription}
         desktopUpdateButtonAction={desktopUpdateButtonAction}

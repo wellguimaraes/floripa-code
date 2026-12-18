@@ -1216,6 +1216,19 @@ describe("resolveThreadStatusPill", () => {
     },
   };
 
+  it.each([
+    [undefined, "Failed"],
+    ["usage_limit", "Limited"],
+  ] as const)("shows failed runs with error class %s in the project list", (errorClass, label) => {
+    const runtime = {
+      ...baseThread.runtime,
+      status: "failed" as const,
+      activeRunId: null,
+      ...(errorClass ? { lastErrorClass: errorClass } : {}),
+    };
+    expect(resolveThreadStatusPill({ thread: { ...baseThread, runtime } })?.label).toBe(label);
+  });
+
   it("shows pending approval before all other statuses", () => {
     expect(
       resolveThreadStatusPill({
