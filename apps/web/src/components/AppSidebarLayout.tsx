@@ -11,7 +11,6 @@ import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
 
 import { isElectron } from "../env";
 import { getLocalStorageItem, removeLocalStorageItem } from "../hooks/useLocalStorage";
-import { useIsMobile } from "../hooks/useMediaQuery";
 import {
   isRichTextBoldShortcut,
   resolveShortcutCommand,
@@ -43,7 +42,7 @@ import { SidebarBrandWidthProbe, SidebarChromeHeader } from "./sidebar/SidebarCh
 import { MainAppLocationTracker } from "./sidebar/mainAppLocation";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import { useWorldModeStore } from "./world/worldModeStore";
-import { useWorldRoute } from "./world/worldRoute";
+import { useWorkspaceRoute } from "./world/worldRoute";
 import { useProjects } from "../state/entities";
 import {
   clampThreadSidebarWidth,
@@ -237,9 +236,9 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
   // Seeds server-side visited tracking from this browser's localStorage the
   useThreadVisitedMigration();
   const pathname = useLocation({ select: (location) => location.pathname });
-  // The world loads lazily, so the route says it is coming before it has mounted and
-  // folded the sidebar away. Until then the threads must not show.
-  const { worldMode, target: worldTarget } = useWorldRoute();
+  // The route identifies the map before its lazy chunk loads.
+  const { viewMode, target: worldTarget } = useWorkspaceRoute();
+  const worldMode = viewMode === "world";
   // The world's chat frame stays up from one agent to the next, so switching agents is not
   // a navigation: the frame and its surfaces animate to the next agent's widths.
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
@@ -248,16 +247,9 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isOnSettings = pathname === "/settings" || pathname.startsWith("/settings/");
   const worldShown = useWorldModeStore((state) => state.shown) || worldMode;
-  // Opening the app onto the world, or onto Settings over it (see WorldHost), starts with the
-  // sidebar folded, as the world would fold it. It still remembers being open, so it comes back
-  // when the world closes.
-  const wide = !useIsMobile();
-  const [sidebarStartsOpen] = useState(() => {
-    if (!worldMode && !(isOnSettings && wide)) return true;
-    const store = useWorldModeStore.getState();
-    if (store.sidebarWasOpen === null) store.setSidebarWasOpen(true);
-    return false;
-  });
+  // The map temporarily hides the sidebar without changing the user's choice. This
+  // also works if the user switches layouts before the lazy map has mounted.
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // Subscribed rather than read once: the clamp must track live window size,
@@ -331,7 +323,8 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
       <SidebarProvider
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-        defaultOpen={sidebarStartsOpen}
+        open={!worldShown && sidebarOpen}
+        onOpenChange={setSidebarOpen}
         style={sidebarProviderStyle}
       >
         <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />

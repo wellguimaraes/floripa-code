@@ -3,16 +3,10 @@ import { useMatch, useParams } from "@tanstack/react-router";
 
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
+import { useWorldModeStore } from "./worldModeStore";
 
-/**
- * Whether this route shows the world, and the thread it opens. The world stands in for threads
- * and the landing page wherever its map fits; phones and narrow windows keep the plain thread
- * view, and other chat pages such as pull requests still render normally.
- */
-export function useWorldRoute(): {
-  readonly worldMode: boolean;
-  readonly target: ThreadRouteTarget | null;
-} {
+/** Only the landing page, drafts and threads offer a choice of layout on wide screens. */
+export function useWorkspaceRoute() {
   const target = useParams({
     strict: false,
     select: (params) => resolveThreadRouteTarget(params),
@@ -21,8 +15,14 @@ export function useWorldRoute(): {
   // matches do, and rendering the landing Outlet for that one render starts a
   // draft that replaces the thread being opened.
   const onLanding = useMatch({ from: "/_chat/", shouldThrow: false, select: () => true }) ?? false;
-  const worldMode = !useIsMobile() && (Boolean(target) || onLanding);
-  return { worldMode, target: target ?? null };
+  const preferredMode = useWorldModeStore((state) => state.mode);
+  const mode = useIsMobile() ? null : preferredMode;
+  return {
+    viewMode: target || onLanding ? mode : null,
+    worldEnabled: mode === "world",
+    traditionalEnabled: mode === "traditional",
+    target,
+  };
 }
 
 /** Tells two route targets apart without comparing objects. */

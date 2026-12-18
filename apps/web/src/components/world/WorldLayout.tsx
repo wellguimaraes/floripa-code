@@ -30,7 +30,8 @@ import { DevOnboardingButton } from "../onboarding/DevOnboardingButton";
 import { RightPanelResizeHandle } from "../preview/RightPanelResizeHandle";
 import { ThreadRouteView } from "../ThreadRouteView";
 import { Button } from "../ui/button";
-import { SidebarInset, useSidebar } from "../ui/sidebar";
+import { SidebarInset } from "../ui/sidebar";
+import { ViewModeButton } from "../ViewModeButton";
 import { ContrastSlider } from "./ContrastSlider";
 import { ManagerToggle } from "./ManagerToggle";
 import { SkyControls } from "./SkyControls";
@@ -42,7 +43,6 @@ import { chatAfterArchive } from "./chatAfterArchive";
 import { islandWorlds } from "./definitions/island";
 import { afterPaint } from "./scene/frames";
 import { palette } from "./scene/palette";
-import { useWorldModeStore } from "./worldModeStore";
 import { scaleSurfacesWidth, WorldSurfacesWidthContext } from "./worldSurfacesWidth";
 
 // three.js and the scene load only when someone opens the world.
@@ -317,21 +317,6 @@ export function WorldLayout({
     }
   }, [chatArchived, selectedKey]);
 
-  // The world takes the whole window: the sidebar folds away while it shows
-  // and comes back, if it was open, when the world closes.
-  const { open: sidebarOpen, setOpen: setSidebarOpen } = useSidebar();
-  const collapseSidebar = useEffectEvent(() => {
-    const store = useWorldModeStore.getState();
-    if (store.sidebarWasOpen === null) store.setSidebarWasOpen(sidebarOpen);
-    setSidebarOpen(false);
-    return () => {
-      const wasOpen = useWorldModeStore.getState().sidebarWasOpen;
-      useWorldModeStore.getState().setSidebarWasOpen(null);
-      if (wasOpen === true) setSidebarOpen(true);
-    };
-  });
-  useEffect(() => collapseSidebar(), []);
-
   useEffect(() => {
     if (chatTarget === null || covered) return;
     // Shift+Escape closes the panel unless something in it (a menu, picker, dialog) took it
@@ -395,6 +380,7 @@ export function WorldLayout({
         <WorldUsageBar />
         {/* Pinned right even when there is no usage to show. */}
         <div className="pointer-events-auto ml-auto flex shrink-0 items-center gap-2">
+          <ViewModeButton to="traditional" />
           <WorldSettingsButton />
         </div>
       </div>

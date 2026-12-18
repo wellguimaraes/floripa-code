@@ -295,14 +295,14 @@ function UsagePill({
 }
 
 /**
- * Subscription quota pooled per provider, at the right of the world's top bar.
+ * Subscription quota pooled per provider, above the map or below the traditional workspace.
  * It reads the same snapshots as Usage → Limits and never refreshes them itself;
  * click it for the full breakdown and to pick whether the meters show quota left
  * or used. Providers hidden on the Usage page stay hidden here, and so are
  * windows nothing has used yet. It takes the room the bar has left and sheds
  * detail to fit.
  */
-export function WorldUsageBar() {
+export function WorldUsageBar({ side = "bottom" }: { readonly side?: "top" | "bottom" }) {
   const [hiddenProviders] = useState(
     () => new Set(readUsagePagePreferences().hiddenProviders ?? []),
   );
@@ -334,6 +334,7 @@ export function WorldUsageBar() {
   if (pools.length === 0) return null;
   return (
     <FittedUsagePill
+      side={side}
       pools={pools}
       shows={shows}
       onShowsChange={setShows}
@@ -346,8 +347,9 @@ export function WorldUsageBar() {
   );
 }
 
-/** Takes the room the top bar has left and shows the most detailed level that fits it. */
+/** Takes the room the bar has left and shows the most detailed level that fits it. */
 function FittedUsagePill({
+  side,
   pools,
   shows,
   onShowsChange,
@@ -357,6 +359,7 @@ function FittedUsagePill({
 }: {
   readonly pools: readonly PoolWindows[];
   readonly shows: MeterShows;
+  readonly side: "top" | "bottom";
   readonly onShowsChange: (shows: MeterShows) => void;
   readonly onSelectAccount: (driver: string, accountKey: string) => void;
   readonly now: number;
@@ -386,7 +389,10 @@ function FittedUsagePill({
   }, []);
 
   return (
-    <div ref={slotRef} className="relative flex min-w-0 flex-1 justify-end">
+    <div
+      ref={slotRef}
+      className="relative -my-1 flex min-w-0 flex-1 justify-end-safe overflow-x-auto py-1 [scrollbar-width:none]"
+    >
       <div
         ref={measureRef}
         aria-hidden
@@ -408,7 +414,7 @@ function FittedUsagePill({
           handle={handle}
           onSelectAccount={onSelectAccount}
         />
-        <PopoverPopup side="bottom" align="end" sideOffset={8} anchor={pillRef}>
+        <PopoverPopup side={side} align="end" sideOffset={8} anchor={pillRef}>
           <div className="flex w-max max-w-[min(28rem,calc(100vw-3rem))] flex-col gap-3">
             {/* Bleeds past the popover's inline padding so its divider spans edge to edge. */}
             <div className="-mx-(--viewport-inline-padding) flex items-center justify-between gap-3 border-b px-(--viewport-inline-padding) pb-4 text-sm">

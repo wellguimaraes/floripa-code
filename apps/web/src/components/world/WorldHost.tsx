@@ -1,10 +1,9 @@
 import { useMatch } from "@tanstack/react-router";
 import { lazy, Suspense, useLayoutEffect, useState } from "react";
 
-import { useIsMobile } from "../../hooks/useMediaQuery";
 import type { ThreadRouteTarget } from "../../threadRoutes";
 import { PopupsBelowDialogsContext } from "../ui/popupLayer";
-import { threadRouteTargetKey, useWorldRoute } from "./worldRoute";
+import { threadRouteTargetKey, useWorkspaceRoute } from "./worldRoute";
 import { palette } from "./scene/palette";
 import { useWorldModeStore } from "./worldModeStore";
 
@@ -15,25 +14,26 @@ const WorldLayout = lazy(() =>
 /**
  * The world, mounted from the app shell rather than the chat route so it outlives the trip into
  * Settings: opened from the world, Settings shows as a dialog over it, and closing it finds the
- * camera and the open chat where they were. The app opened straight onto Settings (a reload,
- * say) gets the world behind it too, at the landing, which is where closing Settings goes.
+ * camera and the open chat where they were. Opening Settings directly in World mode
+ * puts the landing map behind it, which is where closing Settings goes.
  * Settings opened from anywhere else stays a page.
  */
 export function WorldHost() {
-  const { worldMode, target } = useWorldRoute();
-  // Matches, like `useWorldRoute`, so leaving Settings for the world never sees neither for a render.
+  const { viewMode, worldEnabled, target } = useWorkspaceRoute();
+  const worldMode = viewMode === "world";
+  // Matches, like `useWorkspaceRoute`, so leaving Settings for the world never sees neither for a render.
   const onSettings =
     useMatch({ from: "/settings", shouldThrow: false, select: () => true }) ?? false;
-  const wide = !useIsMobile();
+  const coverWorld = onSettings && worldEnabled;
   // The world's last route, held while Settings covers it.
   const [held, setHeld] = useState<{ readonly target: ThreadRouteTarget | null } | null>(() =>
-    onSettings && wide ? { target: null } : null,
+    coverWorld ? { target: null } : null,
   );
   if (worldMode) {
     if (held === null || threadRouteTargetKey(held.target) !== threadRouteTargetKey(target)) {
       setHeld({ target });
     }
-  } else if (held !== null && !(onSettings && wide)) {
+  } else if (held !== null && !coverWorld) {
     setHeld(null);
   }
   const shown = worldMode ? { target } : held;

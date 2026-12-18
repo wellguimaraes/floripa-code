@@ -4,11 +4,14 @@ import type { ProjectScript } from "@t3tools/contracts";
 
 import { resolveStorage } from "../../lib/storage";
 
+export type ViewMode = "world" | "traditional";
+
 interface WorldModeState {
-  /** Whether the world is on screen right now; it hides on routes like settings. */
+  /** The layout to use whenever the window has room for both choices. */
+  readonly mode: ViewMode;
+  readonly setMode: (mode: ViewMode) => void;
+  /** Whether the map is mounted, including while Settings covers it. */
   readonly shown: boolean;
-  /** Whether the sidebar was open before the world collapsed it, to reopen it on the way out. */
-  readonly sidebarWasOpen: boolean | null;
   /** Whether the new-agent shortcut's project picker is open; the world shows it. */
   readonly pickingProject: boolean;
   readonly setPickingProject: (picking: boolean) => void;
@@ -37,7 +40,6 @@ interface WorldModeState {
   } | null;
   readonly requestScriptRun: (threadKey: string, script: ProjectScript, remember: boolean) => void;
   readonly clearScriptRun: () => void;
-  readonly setSidebarWasOpen: (open: boolean | null) => void;
   readonly setShown: (shown: boolean) => void;
 }
 
@@ -46,7 +48,8 @@ export const useWorldModeStore = create<WorldModeState>()(
   persist(
     (set) => ({
       shown: false,
-      sidebarWasOpen: null,
+      mode: "world",
+      setMode: (mode) => set({ mode }),
       pickingProject: false,
       setPickingProject: (pickingProject) => set({ pickingProject }),
       archiveChatAgent: null,
@@ -60,7 +63,6 @@ export const useWorldModeStore = create<WorldModeState>()(
       requestScriptRun: (threadKey, script, remember) =>
         set({ scriptRun: { threadKey, script, remember } }),
       clearScriptRun: () => set({ scriptRun: null }),
-      setSidebarWasOpen: (sidebarWasOpen) => set({ sidebarWasOpen }),
       setShown: (shown) => set({ shown }),
     }),
     {
@@ -68,7 +70,7 @@ export const useWorldModeStore = create<WorldModeState>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
-      partialize: (state) => ({ sidebarWasOpen: state.sidebarWasOpen }),
+      partialize: (state) => ({ mode: state.mode }),
     },
   ),
 );

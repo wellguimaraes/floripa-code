@@ -1,11 +1,10 @@
 import { AuthPreviewOperateScope } from "@t3tools/contracts";
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useMemo } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
-import { ThreadRouteView } from "../components/ThreadRouteView";
-import { useWorldRoute } from "../components/world/worldRoute";
+import { ThreadWorkspace } from "../components/ThreadWorkspace";
 import { useWorldModeStore } from "../components/world/worldModeStore";
 import { useClientSettings, useLegacySidebarEnabled } from "../hooks/useSettings";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -217,14 +216,10 @@ function ChatRouteGlobalShortcuts() {
 }
 
 function ChatRouteLayout() {
-  // Both thread routes render here, not in their own leaf components, so the
-  // draft-to-thread promotion keeps one ChatView mounted across the swap.
-  // In world mode the app shell's `WorldHost` draws the world instead.
-  const { worldMode, target: threadTarget } = useWorldRoute();
   return (
     <>
       <ChatRouteGlobalShortcuts />
-      {worldMode ? null : threadTarget ? <ThreadRouteView target={threadTarget} /> : <Outlet />}
+      <ThreadWorkspace />
     </>
   );
 }

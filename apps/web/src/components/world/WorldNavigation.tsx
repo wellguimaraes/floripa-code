@@ -31,7 +31,7 @@ export function WorldNavigation() {
   );
 }
 
-/** Settings, on its own at the right end of the world's top bar. */
+/** Settings, at the right end of the world's top bar. */
 export function WorldSettingsButton() {
   return (
     <Tooltip>

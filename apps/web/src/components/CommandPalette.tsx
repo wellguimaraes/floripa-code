@@ -218,6 +218,9 @@ import {
 import { orderItemsByPreferredIds, sortLogicalProjectsForSidebar } from "./Sidebar.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
 import { CommandPaletteContent } from "./CommandPaletteContent";
+import { viewModes } from "./ViewModeButton";
+import { useWorldModeStore } from "./world/worldModeStore";
+import { useWorkspaceRoute } from "./world/worldRoute";
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
 import {
   CommandPaletteVirtualizedResults,
@@ -612,6 +615,7 @@ function OpenCommandPaletteDialog(props: {
 }) {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const { viewMode } = useWorkspaceRoute();
   const { clearOpenIntent, openIntent, openOverlayMode, setOpen } = props;
   const [query, setQuery] = useState(openIntent?.kind === "search" ? openIntent.query : "");
   const [linkedThreadSearch, setLinkedThreadSearch] = useState(
@@ -2122,6 +2126,19 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         await startAddProjectBrowse(wslAddProjectEnvironmentOption.environmentId);
       },
+    });
+  }
+
+  if (viewMode !== null) {
+    const nextMode = viewMode === "world" ? "traditional" : "world";
+    const { label, Icon } = viewModes[nextMode];
+    actionItems.push({
+      kind: "action",
+      value: `action:view-mode:${nextMode}`,
+      searchTerms: ["layout", "view", "sidebar", "map", "world", "traditional"],
+      title: `Switch to ${label}`,
+      icon: <Icon className={ITEM_ICON_CLASS} />,
+      run: async () => useWorldModeStore.getState().setMode(nextMode),
     });
   }
 
