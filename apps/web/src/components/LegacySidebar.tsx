@@ -808,7 +808,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               )}
             />
           )}
-          {!traditional && (
+          {traditional ? (
+            <ThreadProviderIcon thread={thread} providers={environment?.serverConfig?.providers} />
+          ) : (
             <CompactThreadPullRequest
               thread={thread}
               leaseLiveStatus={leaseLiveStatus}
@@ -868,13 +870,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           )}
         >
           {traditional && (
-            <>
-              <ThreadProviderIcon
-                thread={thread}
-                providers={environment?.serverConfig?.providers}
-              />
-              <ProjectThreadPullRequests links={thread.pullRequests} onOpen={handlePrClick} />
-            </>
+            <ProjectThreadPullRequests links={thread.pullRequests} onOpen={handlePrClick} />
           )}
           {canOperatePreview && discoveredPorts.length > 0 && (
             <Tooltip>
