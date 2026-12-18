@@ -822,9 +822,15 @@ const make = Effect.gen(function* () {
     if (!desktop) await presentAsChrome(cdp, host);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
-    const control = new SessionControl(snapshot.automationOwner ?? null, () =>
-      ServerBrowserPage.invalidateRefs(page),
-    );
+    // Playwright suppresses the native OS picker as soon as a filechooser listener
+    // is registered. Desktop users interact with the webview without a stream.
+    const onFileChooser = (chooser: FileChooser) => offerFileChooser(tab, chooser);
+    const control = new SessionControl(snapshot.automationOwner ?? null, () => {
+      ServerBrowserPage.invalidateRefs(page);
+      if (!desktop) return;
+      if (control.controller !== null) page.on("filechooser", onFileChooser);
+      else page.off("filechooser", onFileChooser);
+    });
     const tab: ServerTab = {
       threadId: ThreadId.make(snapshot.threadId),
       scopeKey: snapshot.scopeKey,
@@ -943,7 +949,7 @@ const make = Effect.gen(function* () {
       broadcastControl(tab);
     });
     page.on("download", (download) => void saveDownload(tab, download));
-    page.on("filechooser", (chooser) => void offerFileChooser(tab, chooser));
+    if (!desktop) page.on("filechooser", onFileChooser);
     // Popups become tabs and keep `window.opener`, so sign-in popups can report back.
     page.on("popup", (popup) => void adoptPopup(tab, popup));
     // Playwright cannot reload a crashed page, so it must leave the tab list.
@@ -1962,11 +1968,44 @@ const make = Effect.gen(function* () {
         );
       const generation = tab.control.generation;
       try {
+        if (
+          tab.desktop &&
+          ["click", "press", "type", "evaluate", "select", "drag"].includes(request.operation)
+        ) {
+          return await withDesktopFileChooser(tab, () => executeTabOperation(tab, request));
+        }
         return await executeTabOperation(tab, request);
       } finally {
         if (generation !== tab.control.generation) ServerBrowserPage.invalidateRefs(tab.page);
       }
     });
+  };
+
+  // An agent can click an upload control even on a tab the user opened. Keep the
+  // resulting picker for preview_upload, but return the next local click to Electron.
+  const withDesktopFileChooser = async <A>(tab: ServerTab, act: () => Promise<A>) => {
+    let opening = false;
+    let offered: Promise<void> | undefined;
+    const onOpening = ({ backendNodeId }: { backendNodeId?: number }) => {
+      opening = backendNodeId !== undefined;
+    };
+    const onChooser = (chooser: FileChooser) => {
+      opening = false;
+      // A viewer taking over mid-action has its own listener.
+      if (tab.control.controller === null) offered = offerFileChooser(tab, chooser);
+    };
+    tab.cdp.on("Page.fileChooserOpened", onOpening);
+    tab.page.on("filechooser", onChooser);
+    try {
+      return await act();
+    } finally {
+      tab.cdp.off("Page.fileChooserOpened", onOpening);
+      // Chromium can report the picker before the click returns, while Playwright
+      // is still resolving its input element. Only wait if Chromium saw one.
+      if (opening) await tab.page.waitForEvent("filechooser", { timeout: 2000 }).catch(constVoid);
+      tab.page.off("filechooser", onChooser);
+      await offered;
+    }
   };
 
   const executeTabOperation = async (tab: ServerTab, request: ScopedRequest) => {

@@ -66,8 +66,11 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
 }));
 
 function makeSession() {
+  const events = new NodeEvents.EventEmitter();
   return {
-    on: vi.fn(),
+    on: events.on.bind(events),
+    off: events.off.bind(events),
+    emit: events.emit.bind(events),
     detach: vi.fn(async () => {}),
     send: vi.fn(async (method: string, _input?: unknown): Promise<Record<string, unknown>> => {
       if (method === "Page.getNavigationHistory") return { currentIndex: 0, entries: [{}] };
@@ -86,6 +89,9 @@ function makeContext(onClose?: (context: BrowserContext) => void) {
   let closed = false;
   let contextClosed = false;
   const page = {
+    interceptsFileChooser: () => events.listenerCount("filechooser") > 0,
+    waitForEvent: (name: string) => new Promise((resolve) => events.once(name, resolve)),
+    keyboard: { press: vi.fn(async (_key: string) => {}) },
     on: (name: string, callback: (...args: unknown[]) => void) => events.on(name, callback),
     once: (name: string, callback: (...args: unknown[]) => void) => events.once(name, callback),
     off: (name: string, callback: (...args: unknown[]) => void) => events.off(name, callback),
@@ -1362,6 +1368,80 @@ it.live("viewers see the agent's pointer move to its target and click there", ()
       expect(click).toHaveBeenCalledOnce();
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.live("leaves desktop file dialogs native except while a streamed viewer controls the tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const manager = yield* Manager.PreviewManager;
+      desktopRendersNext = true;
+      const { tabId } = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+      yield* browser.attachViewer(viewerInput(tabId, false));
+      const page = desktopConnections[0]!.context.page;
+      expect(page.interceptsFileChooser()).toBe(false);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+          expect(page.interceptsFileChooser()).toBe(true);
+          yield* viewer.input({ type: "releaseControl" });
+          expect(page.interceptsFileChooser()).toBe(false);
+          yield* viewer.input({ type: "takeControl" });
+          expect(page.interceptsFileChooser()).toBe(true);
+          yield* Effect.promise(() =>
+            page.emitAsync("filechooser", {
+              isMultiple: () => true,
+              element: () => ({ getAttribute: async () => "image/*" }),
+            }),
+          );
+          expect(yield* Queue.clear(viewer.output)).toContainEqual(
+            expect.objectContaining({ _tag: "fileChooser", multiple: true, accept: "image/*" }),
+          );
+        }),
+      );
+      expect(page.interceptsFileChooser()).toBe(false);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live(
+  "an agent can answer a delayed desktop file picker without capturing later local clicks",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        desktopRendersNext = true;
+        const { broker, tabId } = yield* ready;
+        const { page, sessions } = desktopConnections[0]!.context;
+        expect(page.interceptsFileChooser()).toBe(false);
+        const setFiles = vi.fn(async () => {});
+        page.keyboard.press.mockImplementationOnce(async () => {
+          expect(page.interceptsFileChooser()).toBe(true);
+          sessions[0]!.emit("Page.fileChooserOpened", { backendNodeId: 42 });
+          // Resolving the input through Playwright finishes after the key event.
+          setImmediate(() =>
+            page.emit("filechooser", {
+              isMultiple: () => false,
+              element: () => ({ getAttribute: async () => ".csv" }),
+              setFiles,
+            }),
+          );
+        });
+        yield* broker.invoke({ scope, tabId, operation: "press", input: { key: "Enter" } });
+        expect(page.interceptsFileChooser()).toBe(false);
+        yield* broker.invoke({
+          scope,
+          tabId,
+          operation: "upload",
+          input: { paths: ["/tmp/a.csv"] },
+        });
+        expect(setFiles).toHaveBeenCalledExactlyOnceWith(["/tmp/a.csv"], expect.anything());
+        page.keyboard.press.mockRejectedValueOnce(new Error("interrupted"));
+        yield* Effect.flip(
+          broker.invoke<void>({ scope, tabId, operation: "press", input: { key: "Enter" } }),
+        );
+        expect(page.interceptsFileChooser()).toBe(false);
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.live("drives the desktop's own page for a tab the desktop renders", () =>
