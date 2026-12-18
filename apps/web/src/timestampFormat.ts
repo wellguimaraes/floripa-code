@@ -247,6 +247,15 @@ export function formatRelativeTime(isoDate: string): RelativeTimeParts | null {
   return { value: `${days}d`, suffix: "ago" };
 }
 
+/** The World reply badge and Traditional sidebar use the same age bands. */
+export function replyAgeBand(isoDate: string, nowMs = Date.now()) {
+  const elapsedMs = nowMs - Date.parse(isoDate);
+  if (elapsedMs <= 5 * 60_000) return "within5m";
+  if (elapsedMs <= 60 * 60_000) return "within1h";
+  if (elapsedMs <= 12 * 60 * 60_000) return "within12h";
+  return "older";
+}
+
 export function formatRelativeTimeLabel(isoDate: string) {
   const relative = formatRelativeTime(isoDate);
   if (!relative) return "";

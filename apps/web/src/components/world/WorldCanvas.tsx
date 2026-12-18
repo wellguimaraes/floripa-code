@@ -38,7 +38,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { showContextMenuFallback } from "../../contextMenuFallback";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
-import { formatElapsedDurationLabel } from "../../timestampFormat";
+import { formatElapsedDurationLabel, replyAgeBand } from "../../timestampFormat";
 import { buildProjectGroups, selectProjectGroupingSettings } from "../../logicalProject";
 import {
   readEnvironmentSupportsTitleRegeneration,
@@ -2548,7 +2548,7 @@ function CharacterTag(props: {
     return () => clearInterval(id);
   }, [resting]);
   const elapsed = resting ? formatElapsedDurationLabel(facts.lastReplyAt, nowMs) : "";
-  const elapsedMs = nowMs - Date.parse(facts.lastReplyAt);
+  const ageBand = replyAgeBand(facts.lastReplyAt, nowMs);
   return (
     <button
       type="button"
@@ -2582,15 +2582,14 @@ function CharacterTag(props: {
         </span>
       </span>
       {elapsed !== "" ? (
-        // Red for a reply in the last 5 minutes, amber within the hour, green within 12 hours, gray after.
         <span
           className={cn(
             "flex shrink-0 items-center font-semibold tabular-nums text-white",
             chatting ? "px-1.5" : "px-1",
-            elapsedMs <= 5 * 60_000 && "bg-error",
-            elapsedMs > 5 * 60_000 && elapsedMs <= 60 * 60_000 && "bg-warning",
-            elapsedMs > 60 * 60_000 && elapsedMs <= 12 * 60 * 60_000 && "bg-success",
-            elapsedMs > 12 * 60 * 60_000 && "bg-muted-foreground",
+            ageBand === "within5m" && "bg-error",
+            ageBand === "within1h" && "bg-warning",
+            ageBand === "within12h" && "bg-success",
+            ageBand === "older" && "bg-muted-foreground",
           )}
         >
           {elapsed === "just now" ? "now" : elapsed}

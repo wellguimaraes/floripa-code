@@ -25,6 +25,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { autoAnimate } from "@formkit/auto-animate";
 import React, { useCallback, useEffect, memo, useMemo, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useShallow } from "zustand/react/shallow";
 import {
   DndContext,
@@ -207,6 +208,11 @@ import {
   ProjectThreadPullRequests,
   ThreadProviderIcon,
 } from "./sidebar/ProjectThreadDetails";
+import {
+  ProjectThreadStatus,
+  ThreadCompletion,
+  ThreadRelativeTime,
+} from "./sidebar/ProjectThreadStatus";
 import { ProjectVisibilityMenu } from "./sidebar/ProjectVisibilityMenu";
 import { projectThreadList, type ProjectThreadRow } from "./sidebar/projectThreadList";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
@@ -742,6 +748,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
 
   const traditional = props.treeLines !== null;
+  const busy = traditional && threadStatus?.pulse;
   return (
     <SidebarMenuSubItem
       ref={traditional ? undefined : rowRef}
@@ -753,6 +760,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     >
       {/* Nested links and actions keep their own keyboard behavior inside this row. */}
       <div
+        ref={busy ? observeVisibleAnimation : undefined}
         role="button"
         tabIndex={0}
         data-active={isActive}
@@ -774,6 +782,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               : traditional
                 ? "text-sidebar-foreground/90 hover:bg-sidebar-row-hover"
                 : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+          busy && "motion-safe:visible-thread-pulse",
           isFileDragOver && "ring-1 ring-inset ring-primary/70",
         )}
         onClick={handleRowClick}
@@ -781,6 +790,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         onKeyDown={handleRowKeyDown}
         onContextMenu={handleRowContextMenu}
       >
+        {traditional && <ThreadCompletion thread={thread} status={threadStatus} />}
         {props.treeLines && <ThreadTreeLines lines={props.treeLines} />}
         <div
           className={cn(
@@ -834,7 +844,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           )}
           {traditional &&
             (threadStatus ? (
-              <ThreadStatusLabel status={threadStatus} compact />
+              <ProjectThreadStatus status={threadStatus} />
             ) : thread.latestRun?.status === "completed" ? (
               <CheckIcon
                 role="img"
@@ -1003,16 +1013,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     </TooltipTrigger>
                     <TooltipPopup side="top">{jumpLabel}</TooltipPopup>
                   </Tooltip>
+                ) : traditional ? (
+                  <ThreadRelativeTime at={thread.updatedAt} status={threadStatus} />
                 ) : (
                   <span
-                    className={`text-3xs tabular-nums ${
-                      isHighlighted && !traditional ? "text-foreground" : "text-secondary-label"
-                    }`}
+                    className={cn(
+                      "text-3xs tabular-nums",
+                      isHighlighted ? "text-foreground" : "text-secondary-label",
+                    )}
                   >
                     {formatRelativeTimeLabel(
-                      traditional
-                        ? thread.updatedAt
-                        : (thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt),
+                      thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
                     )}
                   </span>
                 )}
@@ -1165,7 +1176,7 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
                     style={{ paddingLeft: threadIndent(item.lines) }}
                   >
                     {label}
-                    {status && <ThreadStatusLabel status={status} compact />}
+                    {status && <ProjectThreadStatus status={status} />}
                   </span>
                 </SidebarMenuSubButton>
               </SidebarMenuSubItem>
@@ -1225,9 +1236,13 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
               <span className={props.traditional ? "order-first" : "order-last"}>
                 {isThreadListExpanded ? "Show less" : "Show more"}
               </span>
-              {!isThreadListExpanded && hiddenThreadStatus && (
-                <ThreadStatusLabel status={hiddenThreadStatus} compact />
-              )}
+              {!isThreadListExpanded &&
+                hiddenThreadStatus &&
+                (props.traditional ? (
+                  <ProjectThreadStatus status={hiddenThreadStatus} />
+                ) : (
+                  <ThreadStatusLabel status={hiddenThreadStatus} compact />
+                ))}
             </span>
           </SidebarMenuSubButton>
         </SidebarMenuSubItem>
@@ -2606,9 +2621,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
               </span>
             ) : null}
           </span>
-          {props.traditional && projectStatus && (
-            <ThreadStatusLabel status={projectStatus} compact />
-          )}
+          {props.traditional && projectStatus && <ProjectThreadStatus status={projectStatus} />}
           {/* Keeps the name clear of the environment badge and new-thread button overlaid on
               the row's end (two slots on touch, where both stay visible). */}
           <span aria-hidden className="w-4 shrink-0 max-sm:w-10" />

@@ -12,8 +12,24 @@ import {
   formatTimestamp,
   formatUpcomingTimestamp,
   getRelativeTimeState,
+  replyAgeBand,
   resolveTimestampLocale,
 } from "./timestampFormat";
+
+describe("replyAgeBand", () => {
+  const reply = "2026-12-18T10:00:00Z";
+  it.each([
+    [0, "within5m"],
+    [300_000, "within5m"],
+    [300_001, "within1h"],
+    [3_600_000, "within1h"],
+    [3_600_001, "within12h"],
+    [43_200_000, "within12h"],
+    [43_200_001, "older"],
+  ] as const)("classifies a reply aged %i ms as %s", (age, expected) => {
+    expect(replyAgeBand(reply, Date.parse(reply) + age)).toBe(expected);
+  });
+});
 
 describe("resolveTimestampLocale", () => {
   it("defers to the runtime default when the host reports no locale", () => {
