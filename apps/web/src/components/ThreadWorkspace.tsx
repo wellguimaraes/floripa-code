@@ -18,7 +18,7 @@ export function ThreadWorkspace() {
       {traditional ? (
         <footer className="flex shrink-0 items-center gap-2 border-t bg-background px-3 py-1.5">
           <ViewModeButton to="world" />
-          <WorldUsageBar side="top" />
+          <WorldUsageBar placement="footer" />
         </footer>
       ) : null}
     </div>

@@ -35,6 +35,7 @@ type MeterShows = typeof MeterShows.Type;
  */
 const LEVELS = [0, 1, 2, 3, 4] as const;
 type Level = (typeof LEVELS)[number];
+type UsageBarPlacement = "map" | "footer";
 
 interface PoolWindows {
   readonly pool: LimitPool;
@@ -213,8 +214,7 @@ function UsagePill({
     <div
       {...props}
       className={cn(
-        "surface-glass flex h-9 w-max shrink-0 sm:h-8 items-center rounded-full",
-        "border border-border/60 px-1 text-xs text-foreground shadow-sm",
+        "flex h-9 w-max shrink-0 items-center px-1 text-xs text-foreground sm:h-8",
         className,
       )}
     >
@@ -302,7 +302,7 @@ function UsagePill({
  * windows nothing has used yet. It takes the room the bar has left and sheds
  * detail to fit.
  */
-export function WorldUsageBar({ side = "bottom" }: { readonly side?: "top" | "bottom" }) {
+export function WorldUsageBar({ placement = "map" }: { readonly placement?: UsageBarPlacement }) {
   const [hiddenProviders] = useState(
     () => new Set(readUsagePagePreferences().hiddenProviders ?? []),
   );
@@ -334,7 +334,7 @@ export function WorldUsageBar({ side = "bottom" }: { readonly side?: "top" | "bo
   if (pools.length === 0) return null;
   return (
     <FittedUsagePill
-      side={side}
+      placement={placement}
       pools={pools}
       shows={shows}
       onShowsChange={setShows}
@@ -349,7 +349,7 @@ export function WorldUsageBar({ side = "bottom" }: { readonly side?: "top" | "bo
 
 /** Takes the room the bar has left and shows the most detailed level that fits it. */
 function FittedUsagePill({
-  side,
+  placement,
   pools,
   shows,
   onShowsChange,
@@ -359,7 +359,7 @@ function FittedUsagePill({
 }: {
   readonly pools: readonly PoolWindows[];
   readonly shows: MeterShows;
-  readonly side: "top" | "bottom";
+  readonly placement: UsageBarPlacement;
   readonly onShowsChange: (shows: MeterShows) => void;
   readonly onSelectAccount: (driver: string, accountKey: string) => void;
   readonly now: number;
@@ -370,6 +370,10 @@ function FittedUsagePill({
   const [handle] = useState(PopoverCreateHandle);
   const measureRef = useRef<HTMLDivElement>(null);
   const [level, setLevel] = useState<Level>(0);
+  const frame =
+    placement === "map"
+      ? "surface-glass rounded-full border border-border/60 shadow-sm"
+      : undefined;
   // Every level renders once, hidden, so the widest that fits the slot is known without
   // trial renders. Their widths change only with content, so watching them and the slot
   // covers both window resizes and new usage.
@@ -400,13 +404,20 @@ function FittedUsagePill({
         className="pointer-events-none invisible absolute top-0 right-0 h-0 w-0 overflow-hidden"
       >
         {LEVELS.map((variant) => (
-          <UsagePill key={variant} pools={pools} shows={shows} now={now} level={variant} />
+          <UsagePill
+            key={variant}
+            className={frame}
+            pools={pools}
+            shows={shows}
+            now={now}
+            level={variant}
+          />
         ))}
       </div>
       <Popover handle={handle}>
         <UsagePill
           ref={pillRef}
-          className="pointer-events-auto"
+          className={cn("pointer-events-auto", frame)}
           pools={pools}
           shows={shows}
           now={now}
@@ -414,7 +425,12 @@ function FittedUsagePill({
           handle={handle}
           onSelectAccount={onSelectAccount}
         />
-        <PopoverPopup side={side} align="end" sideOffset={8} anchor={pillRef}>
+        <PopoverPopup
+          side={placement === "footer" ? "top" : "bottom"}
+          align="end"
+          sideOffset={8}
+          anchor={pillRef}
+        >
           <div className="flex w-max max-w-[min(28rem,calc(100vw-3rem))] flex-col gap-3">
             {/* Bleeds past the popover's inline padding so its divider spans edge to edge. */}
             <div className="-mx-(--viewport-inline-padding) flex items-center justify-between gap-3 border-b px-(--viewport-inline-padding) pb-4 text-sm">
