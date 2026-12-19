@@ -1717,6 +1717,18 @@ html[data-theme-id] [data-app-sidebar] {
   }
 }
 
+.traditional-sidebar {
+  background-color: rgb(0 0 0 / 4.5%);
+  --sidebar-row-hover: color-mix(in srgb, var(--sidebar-foreground) 4%, transparent);
+  --sidebar-row-active: rgb(0 0 0 / 4%);
+  --sidebar-row-selected: var(--sidebar-row-active);
+
+  @variant dark {
+    background-color: rgb(0 0 0 / 28%);
+    --sidebar-row-active: rgb(0 0 0 / 25%);
+  }
+}
+
 /* T3 Chat's panel divider is deliberately pink, and its resize affordance
    keeps that color while hovered. Do not neutralize this branded edge. */
 html[data-theme-id="t3-chat"] [data-app-sidebar] {

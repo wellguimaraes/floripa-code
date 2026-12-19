@@ -44,7 +44,7 @@ export function ThreadProviderIcon({
           driverKind={provider?.driver ?? ProviderDriverKind.make(instanceId)}
           displayName={name}
           acpRegistryIconUrl={provider?.iconUrl}
-          iconClassName="size-3.5"
+          iconClassName="size-3"
         />
       </TooltipTrigger>
       <TooltipPopup side="top">

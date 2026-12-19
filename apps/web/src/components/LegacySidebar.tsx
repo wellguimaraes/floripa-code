@@ -748,6 +748,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
 
   const traditional = props.treeLines !== null;
+  const titleClassName = cn("min-w-0 flex-1 truncate", traditional ? "text-bubble" : "text-sm");
   const busy = traditional && threadStatus?.pulse;
   return (
     <SidebarMenuSubItem
@@ -808,9 +809,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               )}
             />
           )}
-          {traditional ? (
-            <ThreadProviderIcon thread={thread} providers={environment?.serverConfig?.providers} />
-          ) : (
+          {!traditional && (
             <CompactThreadPullRequest
               thread={thread}
               leaseLiveStatus={leaseLiveStatus}
@@ -821,7 +820,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           {canOperateThread && renamingThreadKey === threadKey ? (
             <input
               ref={handleRenameInputRef}
-              className="min-w-0 flex-1 truncate rounded border border-ring bg-transparent px-0.5 text-sm outline-none"
+              className={cn(
+                titleClassName,
+                "rounded border border-ring bg-transparent px-0.5 outline-none",
+              )}
               value={renamingTitle}
               onChange={handleRenameInputChange}
               onKeyDown={handleRenameInputKeyDown}
@@ -833,10 +835,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <span
-                    className="min-w-0 flex-1 truncate text-sm"
-                    data-testid={`thread-title-${thread.id}`}
-                  >
+                  <span className={titleClassName} data-testid={`thread-title-${thread.id}`}>
                     {thread.title}
                   </span>
                 }
@@ -869,7 +868,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               : "ml-auto shrink-0",
           )}
         >
-          {traditional && <ProjectThreadDetails thread={thread} onOpen={handlePrClick} />}
+          {traditional && (
+            <>
+              <ThreadProviderIcon
+                thread={thread}
+                providers={environment?.serverConfig?.providers}
+              />
+              <ProjectThreadDetails thread={thread} onOpen={handlePrClick} />
+            </>
+          )}
           {canOperatePreview && discoveredPorts.length > 0 && (
             <Tooltip>
               <TooltipTrigger
@@ -2539,7 +2546,14 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
 
   return (
     <>
-      <div className="group/project-header relative">
+      <div
+        className={cn(
+          "group/project-header relative",
+          props.traditional &&
+            "isolate [--sidebar-row-hover:transparent] before:absolute before:-inset-1 before:-z-10 before:rounded-t-lg before:bg-sidebar-row-active hover:before:bg-black/8 dark:hover:before:bg-white/5",
+          props.traditional && (shouldShowThreadPanel ? "mb-2" : "before:rounded-b-lg"),
+        )}
+      >
         <SidebarMenuButton
           ref={isManualProjectSorting ? dragHandleProps?.setActivatorNodeRef : undefined}
           className={isManualProjectSorting ? "cursor-grab active:cursor-grabbing" : undefined}
@@ -2599,8 +2613,8 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <span
               className={cn(
-                "truncate text-sm text-sidebar-foreground/90",
-                props.traditional ? "font-semibold" : "font-medium",
+                "truncate text-sidebar-foreground/90",
+                props.traditional ? "text-xs font-semibold uppercase" : "text-sm font-medium",
               )}
             >
               {project.displayName}
@@ -3049,10 +3063,12 @@ function ProjectSortMenu({
 
 function SortableProjectItem({
   projectId,
+  traditional,
   disabled = false,
   children,
 }: {
   projectId: string;
+  traditional: boolean;
   disabled?: boolean;
   children: (handleProps: SortableProjectHandleProps) => React.ReactNode;
 }) {
@@ -3073,9 +3089,14 @@ function SortableProjectItem({
         transform: CSS.Translate.toString(transform),
         transition,
       }}
-      className={`group/menu-item relative rounded-md ${
-        isDragging ? "z-20 opacity-80" : ""
-      } ${isOver && !isDragging ? "ring-1 ring-inset ring-primary/40" : ""}`}
+      className={cn(
+        "group/menu-item relative",
+        traditional
+          ? "mb-1.5 rounded-lg bg-card p-1 shadow-xs ring-1 ring-sidebar-foreground/5 last:mb-0 dark:bg-sidebar-foreground/7"
+          : "rounded-md",
+        isDragging && "z-20 opacity-80",
+        isOver && !isDragging && "ring-1 ring-inset ring-primary/40",
+      )}
       data-sidebar="menu-item"
       data-slot="sidebar-menu-item"
     >
@@ -3281,7 +3302,11 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
                 strategy={verticalListSortingStrategy}
               >
                 {sortedProjects.map((project) => (
-                  <SortableProjectItem key={project.projectKey} projectId={project.projectKey}>
+                  <SortableProjectItem
+                    key={project.projectKey}
+                    projectId={project.projectKey}
+                    traditional={props.traditional}
+                  >
                     {(dragHandleProps) => (
                       <SidebarProjectItem
                         traditional={props.traditional}
@@ -3973,7 +3998,7 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
     });
   }, []);
 
-  return (
+  const sidebar = (
     <>
       {prewarmedSidebarThreadRefs.map((threadRef) => (
         <SidebarThreadDetailPrewarmer key={scopedThreadKey(threadRef)} threadRef={threadRef} />
@@ -4022,5 +4047,11 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
       />
       <SidebarChromeFooter />
     </>
+  );
+
+  return traditional ? (
+    <div className="traditional-sidebar flex min-h-0 flex-1 flex-col">{sidebar}</div>
+  ) : (
+    sidebar
   );
 }
