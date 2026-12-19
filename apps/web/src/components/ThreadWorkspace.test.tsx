@@ -62,8 +62,10 @@ describe("thread workspace", () => {
     await renderWorkspace();
     expect(renderer!.toJSON()).toBe("map");
     await act(() => useWorldModeStore.getState().setMode("traditional"));
-    expect(renderer!.root.findByType(ThreadRouteView).children).toEqual(["thread-a"]);
-    expect(renderer!.root.findByType("footer").findByType("output").children).toEqual(["usage"]);
+    const sections = renderer!.root.findAll(
+      (node) => node.type === "output" || node.type === ThreadRouteView,
+    );
+    expect(sections.map((section) => section.children)).toEqual([["usage"], ["thread-a"]]);
     expect(useWorldModeStore.getState().shown).toBe(false);
     await act(() => renderer!.root.findByType("button").props.onClick());
     expect(renderer!.toJSON()).toBe("map");
@@ -78,11 +80,11 @@ describe("thread workspace", () => {
     route.narrow = true;
     await renderWorkspace();
     expect(renderer!.root.findByType(ThreadRouteView)).toBe(draft);
-    expect(renderer!.root.findAllByType("footer")).toHaveLength(0);
+    expect(renderer!.root.findAllByType("header")).toHaveLength(0);
     route.narrow = false;
     await renderWorkspace();
     expect(renderer!.root.findByType(ThreadRouteView)).toBe(draft);
-    expect(renderer!.root.findByType("footer").findByType("output").children).toEqual(["usage"]);
+    expect(renderer!.root.findByType("header").findByType("output").children).toEqual(["usage"]);
   });
 
   it("offers the switch on an empty landing page but leaves utility pages alone", async () => {
@@ -91,10 +93,10 @@ describe("thread workspace", () => {
     useWorldModeStore.getState().setMode("traditional");
     await renderWorkspace();
     expect(renderer!.root.findByType("main").children).toEqual(["landing"]);
-    expect(renderer!.root.findAllByType("footer")).toHaveLength(1);
+    expect(renderer!.root.findAllByType("header")).toHaveLength(1);
     route.match = "/_chat/pull-requests";
     await renderWorkspace();
-    expect(renderer!.root.findAllByType("footer")).toHaveLength(0);
+    expect(renderer!.root.findAllByType("header")).toHaveLength(0);
   });
 
   it("restores the layout on reload without reviving temporary map state", async () => {

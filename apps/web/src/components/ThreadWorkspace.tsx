@@ -1,7 +1,9 @@
 import { Outlet } from "@tanstack/react-router";
 
+import { isElectron } from "../env";
 import { ThreadRouteView } from "./ThreadRouteView";
 import { ViewModeButton } from "./ViewModeButton";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { useWorkspaceRoute } from "./world/worldRoute";
 import { WorldUsageBar } from "./world/WorldUsageBar";
 
@@ -13,14 +15,20 @@ export function ThreadWorkspace() {
 
   const traditional = viewMode === "traditional";
   return (
-    <div className={traditional ? "flex min-h-0 min-w-0 flex-1 flex-col" : "contents"}>
-      {target ? <ThreadRouteView target={target} /> : <Outlet />}
+    <div
+      className={
+        traditional
+          ? "flex min-h-0 min-w-0 flex-1 flex-col [--workspace-controls-top:var(--workspace-topbar-height)]"
+          : "contents"
+      }
+    >
       {traditional ? (
-        <footer className="flex shrink-0 items-center gap-2 border-t bg-background px-3 py-1.5">
+        <WorkspacePageHeader electron={isElectron} className="border-b bg-background">
           <ViewModeButton to="world" />
-          <WorldUsageBar placement="footer" />
-        </footer>
+          <WorldUsageBar placement="workspace" />
+        </WorkspacePageHeader>
       ) : null}
+      {target ? <ThreadRouteView target={target} /> : <Outlet />}
     </div>
   );
 }

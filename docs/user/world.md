@@ -78,8 +78,8 @@ tool, still cannot take messages.
 
 Web and desktop open in World mode by default. Choose **Traditional mode** beside
 Settings to keep the [thread list](thread-sidebar.md) on the left and your chat
-and [surfaces](surfaces.md) on the right. The usage bar moves below the workspace.
-Choose **World mode** below the chat to return to the map. You can also switch
+and [surfaces](surfaces.md) on the right. The usage bar sits above both panels.
+Choose **World mode** in that bar to return to the map. You can also switch
 from the command palette. Your open thread stays selected and the app remembers
 your choice on this device.
 

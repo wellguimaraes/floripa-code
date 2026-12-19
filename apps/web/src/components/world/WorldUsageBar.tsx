@@ -35,7 +35,7 @@ type MeterShows = typeof MeterShows.Type;
  */
 const LEVELS = [0, 1, 2, 3, 4] as const;
 type Level = (typeof LEVELS)[number];
-type UsageBarPlacement = "map" | "footer";
+type UsageBarPlacement = "map" | "workspace";
 
 interface PoolWindows {
   readonly pool: LimitPool;
@@ -295,7 +295,7 @@ function UsagePill({
 }
 
 /**
- * Subscription quota pooled per provider, above the map or below the traditional workspace.
+ * Subscription quota pooled per provider, above the map or the traditional workspace.
  * It reads the same snapshots as Usage → Limits and never refreshes them itself;
  * click it for the full breakdown and to pick whether the meters show quota left
  * or used. Providers hidden on the Usage page stay hidden here, and so are
@@ -425,12 +425,7 @@ function FittedUsagePill({
           handle={handle}
           onSelectAccount={onSelectAccount}
         />
-        <PopoverPopup
-          side={placement === "footer" ? "top" : "bottom"}
-          align="end"
-          sideOffset={8}
-          anchor={pillRef}
-        >
+        <PopoverPopup side="bottom" align="end" sideOffset={8} anchor={pillRef}>
           <div className="flex w-max max-w-[min(28rem,calc(100vw-3rem))] flex-col gap-3">
             {/* Bleeds past the popover's inline padding so its divider spans edge to edge. */}
             <div className="-mx-(--viewport-inline-padding) flex items-center justify-between gap-3 border-b px-(--viewport-inline-padding) pb-4 text-sm">
