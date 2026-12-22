@@ -57,7 +57,7 @@ get branch and diff controls.
 Pick **Move to project…** from an idle thread's menu or the command palette. The
 thread keeps its conversation. Its next message runs in the destination project's
 folder; files stay where they were. A thread that is working must finish or stop
-first.
+first. You can also ask an agent to move another thread for you.
 
 If a turn fails because the thread's folder is gone, sending pauses and a notice
 appears above the composer. If you restore the folder yourself, pick **Check

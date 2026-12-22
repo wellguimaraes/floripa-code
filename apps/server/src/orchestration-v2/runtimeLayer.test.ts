@@ -4773,6 +4773,36 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }).pipe(Effect.scoped),
   );
 
+  it.effect("moves a thread into a project's worktree with its branch", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-move-root-" });
+      const worktreePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-move-tree-" });
+      const projectId = ProjectId.make("move-worktree-destination");
+      yield* projects.create({
+        commandId: CommandId.make("move-worktree-project"),
+        projectId,
+        title: "Destination",
+        workspaceRoot,
+      });
+      const { folder, createThread } = yield* setup("workspace-move-worktree");
+      const threadId = yield* createThread("main", folder);
+
+      const moved = yield* workspace.moveWorkspace({
+        threadId,
+        target: { type: "project-worktree", projectId, worktreePath, branch: "feature" },
+      });
+
+      assert.deepEqual(moved, { projectId, cwd: worktreePath });
+      const shell = yield* shellOf(threadId);
+      assert.equal(shell?.projectId, projectId);
+      assert.equal(shell?.worktreePath, worktreePath);
+      assert.equal(shell?.branch, "feature");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses to move a thread that is working", () =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;

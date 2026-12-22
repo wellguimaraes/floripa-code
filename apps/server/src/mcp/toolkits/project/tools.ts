@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ThreadWorkspaceService from "../../../project/ThreadWorkspaceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -103,13 +104,13 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    'Create an ordinary TOP-LEVEL thread with an explicit workspace binding before its agent starts. Use this when the user requests independent work, a new thread, or a PR stack in its own worktree; use delegate_task for child subagents. Set workspaceStrategy to {type:"worktree",baseRef:"parent-branch",branch:"new-branch",startFromOrigin:false} for a new worktree based on local commits, or {type:"existing_worktree",worktreePath:"/absolute/path",branch:"existing-branch"} to use an existing checkout. For upstream commits, set startFromOrigin:true. Omitted workspaceStrategy means the project root, NOT the caller\'s worktree. Omit projectId/modelSelection to inherit those settings from the calling thread; a caller outside a T3 thread must pass projectId and gets the project\'s default model. Set scratch:true instead of projectId for a thread without a project: it runs in a fresh folder of its own, outside any repository. Put the task in message. Do not ask the agent to create its own worktree via shell: that does not update the thread binding. Each call creates a new launch with no retry key; retain threadId and use t3_thread_read/t3_thread_wait to follow preparation. To link a thread for the user, write `[title](t3-thread://v1/<threadId>)` with the threadId exactly as returned, not URL-encoded; Floripa Code shows the thread\'s current title. After errors or lost responses, inspect t3_thread_list before retrying. Attachments must be pending uploads. The new thread runs with the caller\'s runtime and interaction modes: the calling T3 thread\'s own modes, or the permission mode an outside agent was approved with.',
+    'Create an ordinary TOP-LEVEL thread with an explicit workspace binding before its agent starts. Use this when the user requests independent work, a new thread, or a PR stack in its own worktree; use delegate_task for child subagents. Set workspaceStrategy to {type:"worktree",baseRef:"parent-branch",branch:"new-branch",startFromOrigin:false} for a new worktree based on local commits, or {type:"existing_worktree",worktreePath:"/absolute/path",branch:"existing-branch"} to use an existing checkout. For upstream commits, set startFromOrigin:true. Omitted workspaceStrategy means the project root, NOT the caller\'s worktree. Omit projectId/modelSelection to inherit those settings from the calling thread; a caller outside a T3 thread must pass projectId and gets the project\'s default model. Pass another projectId when the user asks for a thread in another project. Set scratch:true instead only for work that belongs to no registered project: it runs in a fresh empty folder, outside any repository, and is listed under No project. Never use scratch for work on a project\'s repository or worktree, even when the message names the path; use existing_worktree for that. Put the task in message. Do not ask the agent to create its own worktree via shell: that does not update the thread binding. Each call creates a new launch with no retry key; retain threadId and use t3_thread_read/t3_thread_wait to follow preparation. To link a thread for the user, write `[title](t3-thread://v1/<threadId>)` with the threadId exactly as returned, not URL-encoded; Floripa Code shows the thread\'s current title. After errors or lost responses, inspect t3_thread_list before retrying. Attachments must be pending uploads. The new thread runs with the caller\'s runtime and interaction modes: the calling T3 thread\'s own modes, or the permission mode an outside agent was approved with.',
   parameters: Schema.Struct({
     projectId: Schema.optional(ProjectId),
     scratch: Schema.optional(
       Schema.Boolean.annotate({
         description:
-          "Launch without a project, in its own folder under the environment's Scratch project. Not with projectId or workspaceStrategy.",
+          "Launch without a project, in its own empty folder. Only for work that touches no registered project or worktree. Not with projectId or workspaceStrategy.",
       }),
     ),
     title: TrimmedNonEmptyString,
@@ -150,8 +151,44 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const ThreadMoveTool = Tool.make("t3_thread_move", {
+  ...shared,
+  description:
+    "Move another top-level thread to a project, for example one launched with scratch by mistake. The conversation stays with the thread and files stay where they are; its next turn runs in the destination. Omit projectId for the calling thread's project. Pass worktreePath, one of that project's git worktrees, when the thread works in a worktree; without it the thread runs in the project root. scratch:true moves it out of any project instead. The thread must be idle: use t3_thread_wait first, and do not interrupt work only to move it. Cannot move the calling thread, a subagent, or an archived thread.",
+  parameters: Schema.Struct({
+    threadId: ThreadId,
+    projectId: Schema.optional(ProjectId),
+    worktreePath: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description:
+          "Absolute path of one of the project's git worktrees. t3_worktree_list shows them.",
+      }),
+    ),
+    branch: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description: "The branch checked out in worktreePath. Only with worktreePath.",
+      }),
+    ),
+    scratch: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Move to No project, in a fresh empty folder. Not with the other targets.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({ threadId: ThreadId, projectId: ProjectId, cwd: Schema.String }),
+  dependencies: [
+    ...shared.dependencies,
+    ThreadWorkspaceService.ThreadWorkspaceService,
+    GitVcsDriver.GitVcsDriver,
+    FileSystem.FileSystem,
+  ],
+})
+  .annotate(Tool.Title, "Move a thread to a project")
+  .annotate(Tool.Destructive, true);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
+  ThreadMoveTool,
   ProjectListTool,
   ProjectReadTool,
   ProjectCreateTool,

@@ -54,17 +54,28 @@ const workspaceFailure = (fallback: string) => (cause: unknown) =>
     cause,
   });
 
+/** Where a thread can move: the destinations clients send, or a project's existing worktree. */
+type MoveTarget =
+  | ThreadWorkspaceDestination
+  | {
+      readonly type: "project-worktree";
+      readonly projectId: ProjectId;
+      /** The caller checks that this is one of the project's git worktrees. */
+      readonly worktreePath: string;
+      readonly branch?: string | undefined;
+    };
+
 export class ThreadWorkspaceService extends Context.Service<
   ThreadWorkspaceService,
   {
     /**
-     * Points an idle thread at another project, a fresh No project folder, or a folder of its
+     * Points an idle thread at another project or one of its worktrees, a fresh No project folder, or a folder of its
      * own. For a thread whose project folder went missing, `project-directory` moves the
      * project itself to a new folder. The conversation stays; files stay where they were.
      */
     readonly moveWorkspace: (input: {
       readonly threadId: ThreadId;
-      readonly target: ThreadWorkspaceDestination;
+      readonly target: MoveTarget;
     }) => Effect.Effect<
       { readonly projectId: ProjectId; readonly cwd: string },
       ThreadWorkspaceError
@@ -240,7 +251,7 @@ const make = Effect.gen(function* () {
           ? (yield* managedFolders.ensureScratchProject.pipe(
               Effect.mapError(fail("Could not open No project.")),
             )).projectId
-          : target.type === "project"
+          : target.type === "project" || target.type === "project-worktree"
             ? target.projectId
             : thread.projectId;
       const project = Option.getOrUndefined(
@@ -382,6 +393,7 @@ const make = Effect.gen(function* () {
               ),
             );
         }
+        if (target.type === "project-worktree") return target.worktreePath;
         if (!isScratch) return null;
         // A No project thread keeps its own folder while it still exists.
         if (thread.projectId === projectId && thread.worktreePath !== null) {
@@ -422,6 +434,9 @@ const make = Effect.gen(function* () {
               threadId,
               projectId,
               worktreePath,
+              ...(target.type === "project-worktree" && target.branch !== undefined
+                ? { branch: target.branch }
+                : {}),
               expectedProjectId: thread.projectId,
               expectedWorktreePath: thread.worktreePath,
             })

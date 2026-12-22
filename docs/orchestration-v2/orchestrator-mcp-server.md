@@ -330,10 +330,19 @@ this binding.
 
 Pass the task in `message`. Project and model inherit when omitted; workspace
 does not. `scratch: true` launches without a project, in a folder of
-its own under the environment's Scratch project. For stacked PRs, use the parent branch as `baseRef` with
+its own under the environment's Scratch project; it is not for work on a registered
+project's repository or worktree. For stacked PRs, use the parent branch as `baseRef` with
 `startFromOrigin: false`. The new thread runs with the caller's runtime and
 interaction modes. Launch has no retry key, so inspect existing threads after a failed or lost response before
 launching again. `create_threads` remains the batch option for a shared checkout.
+
+### `t3_thread_move`
+
+Moves another idle top-level thread to a project (the caller's when `projectId`
+is omitted), to one of that project's git worktrees with `worktreePath`, or out
+of any project with `scratch: true`. It uses the same service as **Move to
+project** in the app. The caller cannot move its own thread, because its turn is
+running.
 
 ### `t3_thread_list`
 

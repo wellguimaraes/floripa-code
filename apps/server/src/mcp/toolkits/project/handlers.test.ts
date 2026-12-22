@@ -23,6 +23,7 @@ import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ThreadWorkspace from "../../../project/ThreadWorkspaceService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
@@ -90,6 +91,7 @@ it.effect("attributes a launched thread's first message to the calling thread", 
       }),
       ServerSettings.layerTest(),
       Layer.mock(Project.ProjectService)({}),
+      Layer.mock(ThreadWorkspace.ThreadWorkspaceService)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),
       NodeServices.layer,
@@ -163,6 +165,7 @@ it.effect("launches a scratch thread into the Scratch project", () =>
       }),
       ServerSettings.layerTest(),
       Layer.mock(Project.ProjectService)({}),
+      Layer.mock(ThreadWorkspace.ThreadWorkspaceService)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         namedProjectsRoot: "/projects",
         ensureScratchProject: Effect.succeed({ projectId: scratchProjectId }),
@@ -260,6 +263,7 @@ it.effect("starts a project from just a title when workspaceRoot is omitted", ()
             projectId === createdProjectId ? Option.some(createdProject) : Option.none(),
           ),
       }),
+      Layer.mock(ThreadWorkspace.ThreadWorkspaceService)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         namedProjectsRoot: "/projects",
         createNamedProject: (input) =>
@@ -374,6 +378,7 @@ const clientLaunchHarness = (input: {
             : Option.none(),
         ),
     }),
+    Layer.mock(ThreadWorkspace.ThreadWorkspaceService)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
     NodeServices.layer,
   ).pipe(
@@ -519,5 +524,107 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
 
     expect((yield* launchFrom("main")).at(-1)?.result).toMatchObject({ projectId });
     expect(launched).toHaveLength(1);
+  }),
+);
+
+it.effect("moves another thread into a project's worktree, and only there", () =>
+  Effect.gen(function* () {
+    const callerId = ThreadId.make("caller");
+    const strayId = ThreadId.make("stray");
+    const guardedId = ThreadId.make("guarded");
+    const projectId = ProjectId.make("project:caller");
+    const otherProjectId = ProjectId.make("project:other");
+    const providerInstanceId = ProviderInstanceId.make("codex");
+    const shell = (id: ThreadId) =>
+      ({
+        id,
+        projectId,
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+        runtimeMode: id === guardedId ? "full-access" : "auto",
+        interactionMode: "default",
+        activeRunId: id === callerId ? "active-run" : null,
+        archivedAt: null,
+        deletedAt: null,
+      }) as OrchestrationV2ThreadShell;
+    const moves: Array<unknown> = [];
+    const layerDependencies = Layer.mergeAll(
+      ...usageFallbackDependencies,
+      Layer.succeed(McpInvocationContext.McpInvocationContext, {
+        environmentId: EnvironmentId.make("environment"),
+        requestNamespace: "session",
+        thread: { threadId: callerId, providerSessionId: "session", providerInstanceId },
+        client: undefined,
+        issuedAt: 0,
+        capabilities: new Set(["orchestration" as const]),
+      }),
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (id) => Effect.succeed(shell(id)),
+      }),
+      Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+      Layer.mock(Project.ProjectService)({
+        getById: (id) =>
+          Effect.succeed(Option.some({ id, workspaceRoot: "/repo" } as unknown as ProjectRecord)),
+      }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
+      Layer.mock(ThreadWorkspace.ThreadWorkspaceService)({
+        moveWorkspace: (input) => {
+          moves.push(input);
+          return Effect.succeed({ projectId, cwd: "/moved" });
+        },
+      }),
+      Layer.mock(GitVcsDriver.GitVcsDriver)({
+        listWorktreePaths: () => Effect.succeed(["/repo", "/trees/feature"]),
+      }),
+      NodeServices.layer,
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-thread-move-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerDependencies),
+        ),
+      ),
+    );
+    const move = (params: Parameters<typeof toolkit.handle<"t3_thread_move">>[1]) =>
+      toolkit.handle("t3_thread_move", params).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.provide(layerDependencies),
+      );
+
+    const worktreePath = "/trees/feature";
+    expect(yield* move({ threadId: strayId, worktreePath, branch: "feature" })).toEqual({
+      threadId: strayId,
+      projectId,
+      cwd: "/moved",
+    });
+    yield* move({ threadId: strayId, projectId: otherProjectId });
+    yield* move({ threadId: strayId, scratch: true });
+    const expected = [
+      {
+        threadId: strayId,
+        target: { type: "project-worktree", projectId, worktreePath, branch: "feature" },
+      },
+      { threadId: strayId, target: { type: "project", projectId: otherProjectId } },
+      { threadId: strayId, target: { type: "scratch" } },
+    ];
+    expect(moves).toEqual(expected);
+
+    for (const params of [
+      { threadId: callerId },
+      { threadId: strayId, worktreePath: "/elsewhere" },
+      { threadId: strayId, branch: "feature" },
+      { threadId: strayId, scratch: true, projectId },
+    ]) {
+      expect(yield* move(params)).toMatchObject({ code: "invalid_request" });
+    }
+    expect(yield* move({ threadId: guardedId })).toMatchObject({
+      code: "runtime_mode_escalation_denied",
+    });
+    expect(moves).toEqual(expected);
   }),
 );

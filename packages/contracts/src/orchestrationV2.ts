@@ -3278,6 +3278,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     projectId: ProjectId,
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    /** The branch checked out in `worktreePath`, when the caller knows it. */
+    branch: Schema.optional(TrimmedNonEmptyString),
     expectedProjectId: ProjectId,
     expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
   }),

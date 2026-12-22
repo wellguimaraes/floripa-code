@@ -7,6 +7,7 @@ import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageInt
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ThreadWorkspace from "../../../project/ThreadWorkspaceService.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -25,18 +26,27 @@ function projectFailure(error: Project.ProjectServiceError) {
 }
 
 /**
- * An existing checkout a launch may bind: one of the project's own git
- * worktrees. Without this check a launch could point an agent at any directory
+ * An existing checkout a launch or move may bind: one of the project's own git
+ * worktrees. Without this check a caller could point an agent at any directory
  * on the machine.
  */
 const assertProjectWorktree = Effect.fn("mcp.assertProjectWorktree")(function* (
-  workspaceRoot: string,
+  projectId: ProjectId,
   worktreePath: string,
 ) {
+  const projects = yield* Project.ProjectService;
+  const project = Option.getOrUndefined(
+    yield* projects.getById(projectId).pipe(Effect.mapError(unavailable)),
+  );
+  if (project === undefined)
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "The project was not found.",
+    });
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
   const real = (path: string) => fileSystem.realPath(path).pipe(Effect.orElseSucceed(() => path));
-  const worktrees = yield* git.listWorktreePaths(workspaceRoot).pipe(
+  const worktrees = yield* git.listWorktreePaths(project.workspaceRoot).pipe(
     Effect.flatMap((paths) => Effect.forEach(paths, real)),
     Effect.orElseSucceed((): ReadonlyArray<string> => []),
   );
@@ -94,13 +104,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         Effect.map(Option.getOrUndefined),
       );
       if (input.workspaceStrategy?.type === "existing_worktree") {
-        const project = yield* readProject;
-        if (project === undefined)
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "The project was not found.",
-          });
-        yield* assertProjectWorktree(project.workspaceRoot, input.workspaceStrategy.worktreePath);
+        yield* assertProjectWorktree(projectId, input.workspaceStrategy.worktreePath);
       }
       // A launch is accepted before its worktree is provisioned, so a base
       // ref that cannot resolve is refused while the agent can still act on it.
@@ -171,6 +175,40 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         status: run?.status ?? null,
       };
     }),
+  ),
+  t3_thread_move: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const context = yield* readCaller();
+        const { threadId, worktreePath, branch } = input;
+        const invalid = (message: string) =>
+          new OrchestratorMcpFailure({ code: "invalid_request", message });
+        if (threadId === context.caller?.id)
+          return yield* invalid(
+            "A thread cannot move itself while its turn runs. Ask the user to pick Move to project from its menu.",
+          );
+        if (
+          input.scratch === true &&
+          (input.projectId !== undefined || worktreePath !== undefined || branch !== undefined)
+        )
+          return yield* invalid(
+            "scratch:true picks its own project and folder; omit projectId, worktreePath, and branch.",
+          );
+        if (branch !== undefined && worktreePath === undefined)
+          return yield* invalid("branch needs worktreePath.");
+        const workspace = yield* ThreadWorkspace.ThreadWorkspaceService;
+        const move = (target: Parameters<typeof workspace.moveWorkspace>[0]["target"]) =>
+          workspace.moveWorkspace({ threadId, target }).pipe(
+            Effect.map(({ projectId, cwd }) => ({ threadId, projectId, cwd })),
+            Effect.mapError((error) => invalid(error.message)),
+          );
+        if (input.scratch === true) return yield* move({ type: "scratch" });
+        const projectId = yield* resolveProjectId(context, input.projectId);
+        if (worktreePath === undefined) return yield* move({ type: "project", projectId });
+        yield* assertProjectWorktree(projectId, worktreePath);
+        return yield* move({ type: "project-worktree", projectId, worktreePath, branch });
+      }),
   ),
   t3_project_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
