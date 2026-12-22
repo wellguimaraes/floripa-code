@@ -73,12 +73,15 @@ function makeParentThread(): OrchestrationV2AppThread {
     lastVisitedAt: null,
     snoozedUntil,
     snoozedAt,
+    pinnedAt: snoozedAt,
+    pinOrderKey: "a0",
+    activeOrderKey: "a0",
     deletedAt: null,
     historyOrigin: "v1_import",
   };
 }
 
-it("keeps a subagent child awake when its parent thread is snoozed", () => {
+it("keeps a subagent child awake and unpinned when its parent is snoozed and pinned", () => {
   const parentThread = makeParentThread();
   const childProviderThreadId = ProviderThreadId.make("provider-thread:subagent-awake-child");
   const parentNodeId = NodeId.make("node:subagent-parent");
@@ -97,6 +100,9 @@ it("keeps a subagent child awake when its parent thread is snoozed", () => {
 
   assert.isNull(childThread.snoozedUntil);
   assert.isNull(childThread.snoozedAt);
+  assert.isNull(childThread.pinnedAt);
+  assert.isNull(childThread.pinOrderKey);
+  assert.isNull(childThread.activeOrderKey);
   assert.equal(childThread.projectId, parentThread.projectId);
   assert.equal(childThread.runtimeMode, parentThread.runtimeMode);
   assert.equal(childThread.interactionMode, parentThread.interactionMode);

@@ -58,6 +58,9 @@ function makeSourceThread(): OrchestrationV2AppThread {
     lastVisitedAt: null,
     snoozedUntil,
     snoozedAt,
+    pinnedAt: snoozedAt,
+    pinOrderKey: "a0",
+    activeOrderKey: "a0",
     deletedAt: null,
   };
 }
@@ -139,7 +142,7 @@ it("treats usage-limited and other provider-finished runs as forkable", () => {
   assert.isFalse(ThreadForkService.isForkableSourceRunStatus("rolled_back"));
 });
 
-it.effect("keeps a fork awake when its source thread is snoozed", () =>
+it.effect("keeps a fork awake and unpinned when its source is snoozed and pinned", () =>
   Effect.gen(function* () {
     const sourceThread = makeSourceThread();
     const sourceRun = makeSourceRun("completed");
@@ -147,6 +150,9 @@ it.effect("keeps a fork awake when its source thread is snoozed", () =>
 
     assert.isNull(result.targetThread.snoozedUntil);
     assert.isNull(result.targetThread.snoozedAt);
+    assert.isNull(result.targetThread.pinnedAt);
+    assert.isNull(result.targetThread.pinOrderKey);
+    assert.isNull(result.targetThread.activeOrderKey);
     assert.equal(result.targetThread.projectId, sourceThread.projectId);
     assert.equal(result.targetThread.providerInstanceId, sourceThread.providerInstanceId);
     assert.deepEqual(result.targetThread.modelSelection, sourceThread.modelSelection);

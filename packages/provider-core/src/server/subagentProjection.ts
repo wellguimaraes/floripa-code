@@ -88,6 +88,10 @@ export function makeSubagentChildThread(input: {
     settledAt: null,
     snoozedUntil: null,
     snoozedAt: null,
+    // Pins and arranged slots are the user's placement of the parent only.
+    pinnedAt: null,
+    pinOrderKey: null,
+    activeOrderKey: null,
     lastVisitedAt: null,
     deletedAt: null,
   };

@@ -109,6 +109,10 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           settledAt: null,
           snoozedUntil: null,
           snoozedAt: null,
+          // Pins and arranged slots are the user's placement of the source only.
+          pinnedAt: null,
+          pinOrderKey: null,
+          activeOrderKey: null,
           lastVisitedAt: null,
           // A fork is a new thread; it does not inherit how often the source was opened.
           opens: null,
