@@ -12,6 +12,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -67,10 +68,19 @@ export class ProjectConflictError extends Schema.TaggedError<ProjectConflictErro
     projectId: ProjectId,
     workspaceRoot: Schema.String,
     conflictingProjectId: ProjectId,
+    conflictingProject: Schema.optional(
+      Schema.Struct({ title: Schema.String, workspaceRoot: Schema.String }),
+    ),
   },
 ) {
   override get message(): string {
-    return `Workspace ${this.workspaceRoot} already belongs to project ${this.conflictingProjectId}.`;
+    const owner = this.conflictingProject;
+    if (owner === undefined) {
+      return `Workspace ${this.workspaceRoot} already belongs to project ${this.conflictingProjectId}.`;
+    }
+    return owner.workspaceRoot === this.workspaceRoot
+      ? `Workspace ${this.workspaceRoot} already belongs to project "${owner.title}".`
+      : `Workspace ${this.workspaceRoot} is the same folder as project "${owner.title}" at ${owner.workspaceRoot}.`;
   }
 }
 
@@ -154,6 +164,7 @@ export const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+  const fileSystem = yield* FileSystem.FileSystem;
   const threadProjections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -223,6 +234,27 @@ export const make = Effect.gen(function* () {
         ),
       );
 
+  /** The folder a root really is, with symlinks resolved; a root that cannot be resolved is itself. */
+  const realRoot = (workspaceRoot: string) =>
+    fileSystem.realPath(workspaceRoot).pipe(Effect.orElseSucceed(() => workspaceRoot));
+
+  /**
+   * The active project in a folder. An exact path wins, so projects that already
+   * share a folder through a symlink each keep resolving to themselves.
+   */
+  const findActiveByFolder = Effect.fn("ProjectService.findActiveByFolder")(function* (
+    workspaceRoot: string,
+  ) {
+    const exact = yield* projects.findActiveByWorkspaceRoot(workspaceRoot);
+    if (Option.isSome(exact)) return exact;
+    const folder = yield* realRoot(workspaceRoot);
+    const rows = yield* projects.list();
+    const folders = yield* Effect.forEach(rows, (row) => realRoot(row.workspaceRoot), {
+      concurrency: 8,
+    });
+    return Option.fromUndefinedOr(rows.find((_, index) => folders[index] === folder));
+  });
+
   /**
    * Plan one command against rows read under its locks, then commit its event or
    * its rejection. A reused command id resolves to the receipt it already has.
@@ -249,9 +281,7 @@ export const make = Effect.gen(function* () {
         workspaceRoot === undefined
           ? undefined
           : Option.getOrUndefined(
-              yield* projects
-                .findActiveByWorkspaceRoot(workspaceRoot)
-                .pipe(Effect.mapError(dispatchError)),
+              yield* findActiveByFolder(workspaceRoot).pipe(Effect.mapError(dispatchError)),
             );
       const now = yield* DateTime.now;
       const eventId = yield* idAllocator.allocate
@@ -287,7 +317,7 @@ export const make = Effect.gen(function* () {
         projectId,
         workspaceRoot === undefined
           ? planAndCommit
-          : workspaceLocks.withLock(workspaceRoot, planAndCommit),
+          : workspaceLocks.withLock(yield* realRoot(workspaceRoot), planAndCommit),
       )
       .pipe(Effect.mapError(dispatchError));
     if (receipt.projectId !== projectId || receipt.commandType !== command.type) {
@@ -300,12 +330,19 @@ export const make = Effect.gen(function* () {
     if (receipt.status === "accepted") return;
     const rejection = Option.getOrUndefined(decodeProjectCommandRejection(receipt.error));
     switch (rejection?._tag) {
-      case "ProjectWorkspaceConflictError":
+      case "ProjectWorkspaceConflictError": {
+        const owner = Option.getOrUndefined(
+          yield* readRow(rejection.conflictingProjectId, { includeDeleted: true }),
+        );
         return yield* new ProjectConflictError({
           projectId,
           workspaceRoot: rejection.workspaceRoot,
           conflictingProjectId: rejection.conflictingProjectId,
+          ...(owner === undefined
+            ? {}
+            : { conflictingProject: { title: owner.title, workspaceRoot: owner.workspaceRoot } }),
         });
+      }
       case "ProjectCommandMissingProjectError":
         return yield* new ProjectNotFoundError({ projectId });
       default:
@@ -347,7 +384,7 @@ export const make = Effect.gen(function* () {
                 Option.fromUndefinedOr(rows.find((row) => row.workspaceRoot === normalized)),
               ),
             )
-        : projects.findActiveByWorkspaceRoot(normalized)
+        : findActiveByFolder(normalized)
     ).pipe(
       Effect.mapError((cause) => new ProjectOperationError({ operation: "list-projects", cause })),
     );

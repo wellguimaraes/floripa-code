@@ -4,6 +4,7 @@ import { CommandId, type Project, ProjectId, ProviderInstanceId } from "@t3tools
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -80,7 +81,7 @@ const layerProjectServiceDependencies = Layer.mergeAll(
   Layer.provideMerge(layerMetadata),
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "project-service-race-" })),
-  Layer.provide(NodeServices.layer),
+  Layer.provideMerge(NodeServices.layer),
 );
 
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
@@ -797,6 +798,53 @@ it.effect("rejects an update that waited on the lock while its project was delet
       "Update race",
     );
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.effect("treats a symlinked path as the folder it points to", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-symlink-" });
+    const folder = `${root}/real/app`;
+    const other = `${root}/real/other`;
+    const alias = `${root}/alias/app`;
+    yield* fileSystem.makeDirectory(folder, { recursive: true });
+    yield* fileSystem.makeDirectory(other);
+    yield* fileSystem.symlink(`${root}/real`, `${root}/alias`);
+    const service = yield* ProjectService.make;
+    const input = (name: string, workspaceRoot: string) => ({
+      commandId: CommandId.make(`command:symlink:${name}`),
+      projectId: ProjectId.make(`project:symlink:${name}`),
+      title: name,
+      workspaceRoot,
+    });
+    const original = yield* service.create(input("original", folder));
+    const neighbour = yield* service.create(input("other", other));
+
+    const refused = yield* service.create(input("alias", alias)).pipe(Effect.flip);
+    assert.equal(
+      refused.message,
+      `Workspace ${alias} is the same folder as project "original" at ${folder}.`,
+    );
+    const moved = yield* service
+      .update({
+        commandId: CommandId.make("command:symlink:move"),
+        projectId: neighbour.id,
+        workspaceRoot: alias,
+      })
+      .pipe(Effect.flip);
+    assert.equal(moved._tag, "ProjectConflictError");
+
+    const reopened = yield* service.bootstrap(input("bootstrap", alias));
+    assert.isFalse(reopened.created);
+    assert.equal(reopened.project.id, original.id);
+    // A project may still switch to another path of its own folder.
+    const respelled = yield* service.update({
+      commandId: CommandId.make("command:symlink:respell"),
+      projectId: original.id,
+      workspaceRoot: alias,
+    });
+    assert.equal(respelled.workspaceRoot, alias);
+  }).pipe(Effect.scoped, Effect.provide(layerProjectServiceDependencies)),
 );
 
 it.effect("lists active projects whose workspace root is gone, and only those", () =>
