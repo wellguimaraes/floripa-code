@@ -16,6 +16,15 @@ type on screen. Closing a type's last tab keeps that type open, empty, with a
 button to open another. Diff is a single view with no tabs; it opens when you
 choose its type. Files shows the worktree's file tree until you open a file.
 
+## Keep a terminal below a surface
+
+Press `mod+j`, or choose **Toggle terminal drawer** at the top of the panel, to
+split a terminal below the surface you are looking at. Each surface type has
+its own: every browser tab shares one, and the diff has another. Toggle it again
+to hide it; whatever runs in it keeps running. To end it, exit the shell or press
+`mod+w` with the terminal focused. When the panel is hidden or already shows
+terminals, `mod+j` shows or hides the Terminal type instead.
+
 ## Jump to definitions in files
 
 In a TypeScript, JavaScript, or Go file, hover a symbol to see its type and

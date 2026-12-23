@@ -268,9 +268,12 @@ import {
   rightPanelSurfaceType,
   selectActiveRightPanelSurface,
   selectActiveRightPanelType,
+  selectActiveTerminalDrawer,
   selectThreadRightPanelState,
   type RightPanelSurface,
   type RightPanelSurfaceType,
+  terminalSurface,
+  type TerminalSurface,
   useRightPanelStore,
 } from "../rightPanelStore";
 import {
@@ -323,6 +326,7 @@ import {
   resolveChatShortcutCommand,
   shortcutLabelForCommand,
 } from "../keybindings";
+import { RightPanelTerminalDrawer } from "./RightPanelTerminalDrawer";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 import {
   AlarmClockIcon,
@@ -498,11 +502,7 @@ import { ChatHeader } from "./chat/ChatHeader";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
-import {
-  PanelLayoutControls,
-  type PanelLayoutControlsProps,
-  RightPanelMaximizeControl,
-} from "./chat/PanelLayoutControls";
+import { PanelLayoutControls, type PanelLayoutControlsProps } from "./chat/PanelLayoutControls";
 import { useWorldModeStore } from "./world/worldModeStore";
 import { WorldSurfacesWidthContext } from "./world/worldSurfacesWidth";
 import { expandedImageKey, type ExpandedImagePreview } from "./chat/ExpandedImagePreview";
@@ -997,7 +997,7 @@ function useLocalDispatchState(input: {
 interface PersistentThreadTerminalPanelProps {
   visible: boolean;
   threadRef: ScopedThreadRef;
-  surface: Extract<RightPanelSurface, { kind: "terminal" }>;
+  surface: TerminalSurface;
   launches: ReadonlyMap<string, TerminalLaunch>;
   focusRequestId: number;
   keybindings: ResolvedKeybindingsConfig;
@@ -1005,10 +1005,10 @@ interface PersistentThreadTerminalPanelProps {
   onNewTerminal: () => void;
   onActiveTerminalChange: (terminalId: string) => void;
   onCloseTerminal: (terminalId: string) => void;
-  onSplitTerminal: () => void;
+  onSplitTerminal?: (() => void) | undefined;
   splitShortcutLabel?: string | undefined;
   newShortcutLabel?: string | undefined;
-  topBorder: boolean;
+  autoFocus?: boolean;
 }
 
 const PersistentThreadTerminalPanel = memo(function PersistentThreadTerminalPanel({
@@ -1025,7 +1025,7 @@ const PersistentThreadTerminalPanel = memo(function PersistentThreadTerminalPane
   onSplitTerminal,
   splitShortcutLabel,
   newShortcutLabel,
-  topBorder,
+  autoFocus,
 }: PersistentThreadTerminalPanelProps) {
   const scope = useThreadWorktreeScope(threadRef);
   const scopeKey = scope?.scopeKey ?? null;
@@ -1145,7 +1145,7 @@ const PersistentThreadTerminalPanel = memo(function PersistentThreadTerminalPane
       terminalLabelsById={terminalLabelsById}
       terminalLaunchLocationsById={terminalLaunchLocationsById}
       keybindings={keybindings}
-      topBorder={topBorder}
+      {...(autoFocus === undefined ? {} : { autoFocus })}
     />
   );
 });
@@ -1561,6 +1561,11 @@ export default function ChatView(props: ChatViewProps) {
   // When set, the thread-change reset effect will open the sidebar instead of closing it.
   // Used by "Implement in a new thread" to carry the sidebar-open intent across navigation.
   const [terminalFocusRequestId, setTerminalFocusRequestId] = useState(0);
+  /**
+   * The drawer terminal the reader just opened, which takes focus. One that shows again with
+   * its type, perhaps because an agent opened a tab, leaves focus where it is.
+   */
+  const [focusedDrawerTerminalId, setFocusedDrawerTerminalId] = useState<string | null>(null);
   const [pullRequestDialogState, setPullRequestDialogState] =
     useState<PullRequestDialogState | null>(null);
   const [terminalLaunches, setTerminalLaunches] = useState<ReadonlyMap<string, TerminalLaunch>>(
@@ -1972,12 +1977,13 @@ export default function ChatView(props: ChatViewProps) {
   );
   const panelTerminalIds = useMemo(
     () =>
-      new Set(
-        rightPanelState.surfaces.flatMap((surface) =>
+      new Set([
+        ...rightPanelState.surfaces.flatMap((surface) =>
           surface.kind === "terminal" ? surface.terminalIds : [],
         ),
-      ),
-    [rightPanelState.surfaces],
+        ...Object.values(rightPanelState.terminalDrawers ?? {}).map((drawer) => drawer.terminalId),
+      ]),
+    [rightPanelState.surfaces, rightPanelState.terminalDrawers],
   );
   const allocatableActiveTerminalIds = useMemo(
     () => [...new Set([...activeKnownTerminalIds, ...panelTerminalIds])],
@@ -2010,17 +2016,23 @@ export default function ChatView(props: ChatViewProps) {
   );
   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
   const rightPanelOpen = rightPanelState.isOpen;
-  /** The panel shows the Terminal type: the `terminalOpen` shortcut context. */
+  /** The panel shows the Terminal type. */
   const terminalPanelOpen =
     rightPanelOpen && selectActiveRightPanelType(rightPanelState) === "terminal";
+  const activeTerminalDrawer = selectActiveTerminalDrawer(rightPanelState);
+  /** The terminal split below the type on screen, or null while its drawer is hidden. */
+  const drawerTerminalId = activeTerminalDrawer?.open ? activeTerminalDrawer.terminalId : null;
+  /** A terminal is on screen, as a tab or a drawer: the `terminalOpen` shortcut context. */
+  const terminalShown = terminalPanelOpen || drawerTerminalId !== null;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const rightPanelPresenceValue = useMemo(
     () => ({
       activeSurface: activeRightPanelSurface,
       surfaces: rightPanelState.surfaces,
+      drawerTerminalId,
     }),
-    [activeRightPanelSurface, rightPanelState.surfaces],
+    [activeRightPanelSurface, drawerTerminalId, rightPanelState.surfaces],
   );
   const rightPanelPresence = usePanelPresence(
     rightPanelOpen && activeThreadRef !== null,
@@ -2035,6 +2047,11 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelControlsAtRoot = rightPanelPresent && !shouldUsePlanSidebarSheet;
   const renderedRightPanelSurface = rightPanelPresence.value?.activeSurface ?? null;
   const renderedRightPanelSurfaces = rightPanelPresence.value?.surfaces ?? [];
+  const renderedDrawerTerminalId = rightPanelPresence.value?.drawerTerminalId ?? null;
+  const renderedDrawerSurface = useMemo(
+    () => (renderedDrawerTerminalId === null ? null : terminalSurface(renderedDrawerTerminalId)),
+    [renderedDrawerTerminalId],
+  );
   const previewMiniPlayerVisible = shouldRenderPreviewMiniPlayer(
     activePreviewMiniPlayer?.source ?? null,
     renderedRightPanelSurface,
@@ -4063,10 +4080,10 @@ export default function ChatView(props: ChatViewProps) {
     () => ({
       context: {
         terminalFocus: true,
-        terminalOpen: terminalPanelOpen,
+        terminalOpen: terminalShown,
       },
     }),
-    [terminalPanelOpen],
+    [terminalShown],
   );
   const splitTerminalVerticalShortcutLabel = useMemo(
     () =>
@@ -5383,54 +5400,17 @@ export default function ChatView(props: ChatViewProps) {
     closePreviewPanel,
     previewPanelOpen,
   ]);
-  const addTerminalSurface = useCallback(() => {
-    if (!hasTerminalWriteAccess() || !activeThreadRef || !activeThreadId || !activeProject) return;
-    const cwd = gitCwd ?? activeProject.workspaceRoot;
-    const terminalId = allocateTerminalId();
-    useRightPanelStore.getState().openTerminal(activeThreadRef, terminalId);
-    setTerminalFocusRequestId((value) => value + 1);
-    void openTerminal({
-      environmentId: activeThreadRef.environmentId,
-      input: {
-        threadId: activeThreadId,
-        terminalId,
-        ...terminalScopeInput,
-        cwd,
-        ...(activeThreadWorktreePath != null ? { worktreePath: activeThreadWorktreePath } : {}),
-        env: projectScriptRuntimeEnv({
-          project: { cwd: activeProject.workspaceRoot },
-          worktreePath: activeThreadWorktreePath,
-        }),
-      },
-    });
-  }, [
-    activeProject,
-    activeThreadId,
-    activeThreadRef,
-    activeThreadWorktreePath,
-    allocateTerminalId,
-    gitCwd,
-    openTerminal,
-    hasTerminalWriteAccess,
-    terminalScopeInput,
-  ]);
-  const splitPanelTerminal = useCallback(
-    (direction: "horizontal" | "vertical" = "horizontal") => {
-      if (
-        !hasTerminalWriteAccess() ||
-        !activeThreadRef ||
-        !activeThreadId ||
-        !activeProject ||
-        activeRightPanelSurface?.kind !== "terminal" ||
-        activeRightPanelSurface.terminalIds.length >= MAX_TERMINALS_PER_GROUP
-      ) {
+  /**
+   * Starts a shell in the thread's checkout; `place` puts its id in the panel first, so the
+   * panel shows it without waiting for the server. Does nothing without access or a project.
+   */
+  const startPanelTerminal = useCallback(
+    (place: (threadRef: ScopedThreadRef, terminalId: string) => void) => {
+      if (!hasTerminalWriteAccess() || !activeThreadRef || !activeThreadId || !activeProject)
         return;
-      }
-      const terminalId = allocateTerminalId();
       const cwd = gitCwd ?? activeProject.workspaceRoot;
-      useRightPanelStore
-        .getState()
-        .splitTerminal(activeThreadRef, activeRightPanelSurface.id, terminalId, direction);
+      const terminalId = allocateTerminalId();
+      place(activeThreadRef, terminalId);
       setTerminalFocusRequestId((value) => value + 1);
       void openTerminal({
         environmentId: activeThreadRef.environmentId,
@@ -5449,7 +5429,6 @@ export default function ChatView(props: ChatViewProps) {
     },
     [
       activeProject,
-      activeRightPanelSurface,
       activeThreadId,
       activeThreadRef,
       activeThreadWorktreePath,
@@ -5459,6 +5438,26 @@ export default function ChatView(props: ChatViewProps) {
       hasTerminalWriteAccess,
       terminalScopeInput,
     ],
+  );
+  const addTerminalSurface = useCallback(
+    () => startPanelTerminal(useRightPanelStore.getState().openTerminal),
+    [startPanelTerminal],
+  );
+  const splitPanelTerminal = useCallback(
+    (direction: "horizontal" | "vertical" = "horizontal") => {
+      if (
+        activeRightPanelSurface?.kind !== "terminal" ||
+        activeRightPanelSurface.terminalIds.length >= MAX_TERMINALS_PER_GROUP
+      ) {
+        return;
+      }
+      startPanelTerminal((threadRef, terminalId) =>
+        useRightPanelStore
+          .getState()
+          .splitTerminal(threadRef, activeRightPanelSurface.id, terminalId, direction),
+      );
+    },
+    [activeRightPanelSurface, startPanelTerminal],
   );
   // The panel's split button stacks the new terminal under the visible ones.
   const splitPanelTerminalStacked = useCallback(() => {
@@ -5484,7 +5483,8 @@ export default function ChatView(props: ChatViewProps) {
   const closePanelTerminal = useCallback(
     (terminalId: string) => {
       const surfaceId = findTerminalSurfaceId(terminalId);
-      if (!hasTerminalWriteAccess() || !activeThreadRef || !surfaceId) return;
+      if (!hasTerminalWriteAccess() || !activeThreadRef || !panelTerminalIds.has(terminalId))
+        return;
       const fallbackExitWrite = () =>
         writeTerminal({
           environmentId: activeThreadRef.environmentId,
@@ -5514,7 +5514,9 @@ export default function ChatView(props: ChatViewProps) {
         }
       })();
       forgetTerminalLaunch(terminalId);
-      useRightPanelStore.getState().closeTerminal(activeThreadRef, surfaceId, terminalId);
+      const store = useRightPanelStore.getState();
+      if (surfaceId) store.closeTerminal(activeThreadRef, surfaceId, terminalId);
+      else store.removeTerminalDrawer(activeThreadRef, terminalId);
       setTerminalFocusRequestId((value) => value + 1);
     },
     [
@@ -5523,6 +5525,7 @@ export default function ChatView(props: ChatViewProps) {
       closeTerminalMutation,
       findTerminalSurfaceId,
       forgetTerminalLaunch,
+      panelTerminalIds,
       terminalScopeInput,
       writeTerminal,
     ],
@@ -5628,8 +5631,8 @@ export default function ChatView(props: ChatViewProps) {
     }
     useRightPanelStore.getState().toggleVisibility(activeThreadRef);
   }, [activateRightPanelType, activeThreadRef, closePreviewPanel, rightPanelOpen]);
-  // Hides the Terminal type when it shows beside the chat; otherwise shows and
-  // focuses it, starting the checkout's first terminal when it has none.
+  // Splits a terminal below the type on screen, or hides it again. With the panel hidden or
+  // already on Terminal there is nothing to split, so it shows or hides the Terminal type.
   const toggleTerminalVisibility = useCallback(() => {
     if (!activeThreadRef) return;
     const canOperate = hasTerminalWriteAccess();
@@ -5644,6 +5647,21 @@ export default function ChatView(props: ChatViewProps) {
       closePreviewPanel();
       return;
     }
+    const type = selectActiveRightPanelType(current);
+    if (current.isOpen && type !== null && type !== "terminal") {
+      const drawer = selectActiveTerminalDrawer(current);
+      if (drawer?.open) {
+        store.hideTerminalDrawer(activeThreadRef);
+        return;
+      }
+      const openDrawer = (threadRef: ScopedThreadRef, terminalId: string) => {
+        store.openTerminalDrawer(threadRef, terminalId);
+        setFocusedDrawerTerminalId(terminalId);
+      };
+      if (drawer) openDrawer(activeThreadRef, drawer.terminalId);
+      else startPanelTerminal(openDrawer);
+      return;
+    }
     if (canOperate && !current.surfaces.some((surface) => surface.kind === "terminal")) {
       addTerminalSurface();
       return;
@@ -5656,6 +5674,7 @@ export default function ChatView(props: ChatViewProps) {
     closePreviewPanel,
     environmentId,
     hasTerminalWriteAccess,
+    startPanelTerminal,
   ]);
   const toggleThreadPanel = useCallback(() => {
     if (!activeThreadRef) return;
@@ -7667,10 +7686,21 @@ export default function ChatView(props: ChatViewProps) {
     terminalPanelOpenByThreadRef.current[activeThreadKey] = current;
   }, [activeThreadKey, focusComposer, terminalPanelOpen]);
 
+  // Hiding or closing the drawer returns focus to the composer, like hiding the Terminal type.
+  const previousDrawerTerminalIdRef = useRef(drawerTerminalId);
+  useEffect(() => {
+    const previous = previousDrawerTerminalIdRef.current;
+    previousDrawerTerminalIdRef.current = drawerTerminalId;
+    setFocusedDrawerTerminalId((current) => (current === drawerTerminalId ? current : null));
+    if (previous !== null && drawerTerminalId === null && !terminalPanelOpen) {
+      scheduleComposerFocus();
+    }
+  }, [drawerTerminalId, scheduleComposerFocus, terminalPanelOpen]);
+
   const getShortcutContext = useCallback(
     (eventTarget: EventTarget | null = document.activeElement) => ({
       terminalFocus: getTerminalFocusOwner() !== null,
-      terminalOpen: terminalPanelOpen,
+      terminalOpen: terminalShown,
       previewFocus: isPreviewFocused(),
       previewOpen: previewPanelOpen,
       editableFocus: isEditableFocused(eventTarget),
@@ -7690,7 +7720,7 @@ export default function ChatView(props: ChatViewProps) {
     [
       composerRef,
       previewPanelOpen,
-      terminalPanelOpen,
+      terminalShown,
       routeKind,
       phase,
       editingQueuedRun,
@@ -7829,7 +7859,7 @@ export default function ChatView(props: ChatViewProps) {
       }
 
       if (command === "terminal.toggle") {
-        if (!terminalPanelOpen && !canReadTerminal && !canOperateTerminal) return;
+        if (!terminalShown && !canReadTerminal && !canOperateTerminal) return;
         event.preventDefault();
         event.stopPropagation();
         toggleTerminalVisibility();
@@ -7911,8 +7941,11 @@ export default function ChatView(props: ChatViewProps) {
         if (!canOperateTerminal) return;
         event.preventDefault();
         event.stopPropagation();
-        if (activeRightPanelSurface?.kind !== "terminal") return;
-        requestClosePanelTerminal(activeRightPanelSurface.activeTerminalId);
+        const terminalId =
+          activeRightPanelSurface?.kind === "terminal"
+            ? activeRightPanelSurface.activeTerminalId
+            : drawerTerminalId;
+        if (terminalId !== null) requestClosePanelTerminal(terminalId);
         return;
       }
 
@@ -8099,7 +8132,8 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadPinned,
     activeThreadSettled,
     canInterruptRunningThread,
-    terminalPanelOpen,
+    drawerTerminalId,
+    terminalShown,
     activeThreadId,
     requestClosePanelTerminal,
     runProjectScript,
@@ -10997,7 +11031,6 @@ export default function ChatView(props: ChatViewProps) {
         onSplitTerminal={splitPanelTerminalStacked}
         splitShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
         newShortcutLabel={newTerminalShortcutLabel ?? undefined}
-        topBorder={!worldChatShown || shouldUsePlanSidebarSheet}
       />
     ) : renderedRightPanelSurface?.kind === "diff" ? (
       <Suspense fallback={null}>
@@ -11124,6 +11157,24 @@ export default function ChatView(props: ChatViewProps) {
       </Suspense>
     ) : null
   ) : null;
+  const rightPanelTerminalDrawer =
+    activeThreadRef && renderedDrawerSurface ? (
+      <RightPanelTerminalDrawer>
+        <PersistentThreadTerminalPanel
+          visible={rightPanelOpen}
+          threadRef={activeThreadRef}
+          surface={renderedDrawerSurface}
+          launches={terminalLaunches}
+          focusRequestId={terminalFocusRequestId}
+          autoFocus={focusedDrawerTerminalId === renderedDrawerSurface.resourceId}
+          keybindings={keybindings}
+          onAddTerminalContext={addTerminalContextToDraft}
+          onNewTerminal={addTerminalSurface}
+          onActiveTerminalChange={activatePanelTerminal}
+          onCloseTerminal={closePanelTerminal}
+        />
+      </RightPanelTerminalDrawer>
+    ) : null;
   const threadDetailsPanelProps: ThreadDetailsPanelProps = {
     anchor: threadPanelPopoverAnchorRef,
     handle: threadPanelPopoverHandle,
@@ -11173,8 +11224,13 @@ export default function ChatView(props: ChatViewProps) {
     onDeleteProjectScript: deleteProjectScript,
   };
   const panelToggleControlProps = {
-    terminalAvailable: activeProject !== null,
-    terminalOpen: terminalPanelOpen,
+    // Terminal tabs have their own split button.
+    showTerminalControl: !terminalPanelOpen,
+    rightPanelControlOverRail: !shouldUsePlanSidebarSheet,
+    terminalAvailable:
+      activeProject !== null &&
+      (canOperateTerminal || !rightPanelOpen || activeTerminalDrawer !== null),
+    terminalOpen: drawerTerminalId !== null,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
     threadRef: activeThreadRef,
     threadPanelPresentation,
@@ -11191,6 +11247,11 @@ export default function ChatView(props: ChatViewProps) {
     <PanelLayoutControls
       {...panelToggleControlProps}
       showThreadPanelControl={!splitTitleBarControls}
+      // Only while open: the closed cluster is as wide as the toggles the header reserves room for.
+      onToggleRightPanelMaximized={
+        rightPanelOpen && !shouldUsePlanSidebarSheet ? toggleRightPanelMaximized : undefined
+      }
+      rightPanelMaximized={rightPanelMaximized}
     />
   );
   const threadPanelHeaderControl = (
@@ -11214,28 +11275,6 @@ export default function ChatView(props: ChatViewProps) {
       )}
       data-workspace-titlebar-controls
     >
-      {!shouldUsePlanSidebarSheet ? (
-        <span
-          aria-hidden={!rightPanelOpen}
-          className={cn(
-            "flex shrink-0",
-            panelAnimationsActive &&
-              "motion-safe:transition-opacity motion-safe:duration-(--panel-animation-duration) motion-safe:ease-out",
-            // Closed, the control leaves the flex flow so the cluster is only as wide as the two
-            // toggles the header reserves room for; anchored to the cluster's left edge, it fades
-            // out where it stood rather than over the terminal toggle.
-            rightPanelOpen
-              ? "pointer-events-auto opacity-100"
-              : "pointer-events-none absolute right-full mr-1 opacity-0",
-          )}
-          inert={!rightPanelOpen}
-        >
-          <RightPanelMaximizeControl
-            maximized={rightPanelMaximized}
-            onToggle={toggleRightPanelMaximized}
-          />
-        </span>
-      ) : null}
       <div className="pointer-events-auto flex h-full items-center">{panelToggleControls}</div>
     </div>
   );
@@ -12090,6 +12129,7 @@ export default function ChatView(props: ChatViewProps) {
             hasStackedPullRequests={hasStackedPullRequests}
             activeType={activeRightPanelType}
             onActivateType={activateRightPanelType}
+            terminalDrawer={rightPanelTerminalDrawer}
           >
             {rightPanelContent}
           </RightPanelTabs>
@@ -12165,6 +12205,7 @@ export default function ChatView(props: ChatViewProps) {
               hasStackedPullRequests={hasStackedPullRequests}
               activeType={activeRightPanelType}
               onActivateType={activateRightPanelType}
+              terminalDrawer={rightPanelTerminalDrawer}
             >
               {rightPanelContent}
             </RightPanelTabs>

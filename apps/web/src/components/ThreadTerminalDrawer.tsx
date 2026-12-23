@@ -36,7 +36,6 @@ import { Button } from "~/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { cn } from "~/lib/utils";
 import { type TerminalContextSelection } from "~/lib/terminalContext";
 import {
   observeSelectionActions,
@@ -1088,14 +1087,11 @@ interface ThreadTerminalDrawerProps {
   terminalLabelsById?: ReadonlyMap<string, string>;
   /** Prefer per-session launch locations when the server already knows a terminal. */
   terminalLaunchLocationsById?: ReadonlyMap<string, TerminalLaunchLocation>;
-  /** Off when the panel's tab bar already draws its own bottom border (the world's frame). */
-  topBorder?: boolean;
+  /** Whether a lone terminal takes focus when it shows. Off, it waits to be clicked. */
+  autoFocus?: boolean;
 }
 
-/**
- * The terminals of one right-panel Terminal tab, side by side or stacked. With no header row
- * of its own, it draws the divider under the panel's tabs that other surfaces' headers draw.
- */
+/** The terminals of one right-panel Terminal tab, or the one in another type's drawer. */
 export default function ThreadTerminalDrawer({
   threadRef,
   threadId,
@@ -1119,7 +1115,7 @@ export default function ThreadTerminalDrawer({
   keybindings,
   terminalLabelsById,
   terminalLaunchLocationsById,
-  topBorder = true,
+  autoFocus = true,
 }: ThreadTerminalDrawerProps) {
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
   const [advancedTypography] = useLocalStorage(
@@ -1282,10 +1278,7 @@ export default function ThreadTerminalDrawer({
       <aside
         data-thread-terminal-drawer
         data-terminal-owner="right-panel"
-        className={cn(
-          "relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-background",
-          topBorder && "border-border/60 border-t",
-        )}
+        className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-background"
       >
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 py-6 text-center text-sm text-muted-foreground">
           <p>No terminal sessions for this thread yet.</p>
@@ -1314,10 +1307,7 @@ export default function ThreadTerminalDrawer({
     <aside
       data-thread-terminal-drawer
       data-terminal-owner="right-panel"
-      className={cn(
-        "relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-background",
-        topBorder && "border-border/60 border-t",
-      )}
+      className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
       <div className="min-h-0 w-full flex-1">
         <div className="flex h-full min-h-0 bg-(--terminal-background)">
@@ -1423,7 +1413,7 @@ export default function ThreadTerminalDrawer({
                   onSessionExited={() => onCloseTerminal(resolvedActiveTerminalId)}
                   onAddTerminalContext={onAddTerminalContext}
                   focusRequestId={focusRequestId}
-                  autoFocus
+                  autoFocus={autoFocus}
                   visible={visible}
                   resizeEpoch={resizeEpoch}
                   keybindings={keybindings}

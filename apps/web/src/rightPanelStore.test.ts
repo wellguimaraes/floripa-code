@@ -10,6 +10,7 @@ import {
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   selectActiveRightPanelType,
+  selectActiveTerminalDrawer,
   selectSelectedRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadPanelVisibility,
@@ -426,6 +427,36 @@ describe("rightPanelStore", () => {
     store.open(refA, "diff");
     store.showAgentTerminals(refA, ["agent-dev", "agent-test"]);
     expect(panel().activeSurfaceId).toBe("diff");
+  });
+
+  it("shares one terminal drawer between a type's tabs, apart from other types", () => {
+    const store = useRightPanelStore.getState();
+    const drawer = () => selectActiveTerminalDrawer(panelState());
+    store.openBrowser(refA, "one");
+    store.openTerminalDrawer(refA, "term-1");
+    store.openBrowser(refA, "two");
+    expect(drawer()).toEqual({ terminalId: "term-1", open: true });
+    expect(selectActiveRightPanelType(panelState())).toBe("preview");
+
+    store.open(refA, "diff");
+    expect(drawer()).toBeNull();
+    store.openTerminalDrawer(refA, "term-2");
+
+    store.activateType(refA, "preview");
+    store.hideTerminalDrawer(refA);
+    expect(drawer()).toEqual({ terminalId: "term-1", open: false });
+    store.removeTerminalDrawer(refA, "term-1");
+    expect(drawer()).toBeNull();
+    store.activateType(refA, "diff");
+    expect(drawer()).toEqual({ terminalId: "term-2", open: true });
+  });
+
+  it("opens no drawer below terminal tabs, which split in place", () => {
+    const store = useRightPanelStore.getState();
+    store.openTerminal(refA, "term-1");
+    const before = panelState();
+    store.openTerminalDrawer(refA, "term-2");
+    expect(panelState()).toBe(before);
   });
 
   it("keeps a maximized panel per thread without counting it as a manual choice", () => {

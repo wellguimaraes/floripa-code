@@ -5,6 +5,8 @@ import { memo, type ReactElement } from "react";
 
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
+import { cn } from "~/lib/utils";
+
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
@@ -15,6 +17,9 @@ export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
+  /** The right panel toggle sits over the type rail, so the others stop short of its divider. */
+  rightPanelControlOverRail?: boolean;
+  rightPanelMaximized?: boolean;
   terminalAvailable: boolean;
   terminalOpen: boolean;
   terminalShortcutLabel: string | null;
@@ -30,12 +35,16 @@ export interface PanelLayoutControlsProps {
   onToggleTerminal: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
+  /** Shows the maximize button, after the terminal toggle. */
+  onToggleRightPanelMaximized?: (() => void) | undefined;
 }
 
 export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
   showTerminalControl = true,
   showRightPanelControl = true,
+  rightPanelControlOverRail = false,
+  rightPanelMaximized = false,
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
@@ -50,6 +59,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
+  onToggleRightPanelMaximized,
 }: PanelLayoutControlsProps) {
   // Subscribed here rather than by the chat, so opening the panel re-renders only this toggle.
   const threadPanelOpen = useRightPanelStore((state) =>
@@ -117,9 +127,17 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           </TooltipPopup>
         </Tooltip>
       ) : null}
+      {onToggleRightPanelMaximized ? (
+        <RightPanelMaximizeControl
+          maximized={rightPanelMaximized}
+          onToggle={onToggleRightPanelMaximized}
+        />
+      ) : null}
       {showRightPanelControl ? (
         <Tooltip>
-          <TooltipTrigger render={<span className="flex shrink-0" />}>
+          <TooltipTrigger
+            render={<span className={cn("flex shrink-0", rightPanelControlOverRail && "ml-3")} />}
+          >
             <Toggle
               className="shrink-0 [-webkit-app-region:no-drag]"
               pressed={rightPanelOpen}
@@ -143,7 +161,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   );
 });
 
-export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl({
+const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl({
   maximized,
   onToggle,
 }: {

@@ -193,6 +193,8 @@ interface RightPanelTabsProps {
   pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;
   /** Some of the thread's pull requests build on each other, which the All PRs list shows. */
   hasStackedPullRequests?: boolean;
+  /** A terminal below the content, shared by every tab of the type. */
+  terminalDrawer?: ReactNode;
   children: ReactNode;
 }
 
@@ -1632,14 +1634,16 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
               // The sheet overlays from the viewport top, so its tab bar keeps
               // the titlebar's height: a compact row re-centers the layout
               // controls a few pixels higher and the cluster jumps on open.
-              // The window's layout controls span 7rem; the type rail, when shown, covers 2.75rem.
+              // The window's layout controls span 7rem; the type rail, when shown, covers part
+              // of them, and Terminal has no drawer toggle.
               reservesTitleBarControls && !props.layoutControls
                 ? props.onActivateType
-                  ? "pr-17"
+                  ? activeType === "terminal"
+                    ? "pr-12"
+                    : "pr-20"
                   : "pr-28"
                 : "pr-3",
-              // Under the world frame's header the tabs are a row of their own, not a title bar.
-              props.floating && "border-border border-b",
+              "border-border border-b",
               ownsDesktopTitleBar && "drag-region",
               ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
               reservesTitleBarControls && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
@@ -2097,6 +2101,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
               props.children
             )}
           </div>
+          {props.terminalDrawer}
         </div>
         {props.onActivateType ? (
           <RightPanelTypeRail

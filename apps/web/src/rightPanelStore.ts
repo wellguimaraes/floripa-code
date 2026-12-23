@@ -184,8 +184,16 @@ export interface ThreadRightPanelState {
   dismissedDeviceSurfaceIds?: string[];
   /** Live agent terminals this panel already gave a tab, so one the user closed stays closed. */
   seenAgentTerminalIds?: string[];
+  /** Each type's terminal split below its tabs. Hidden, it keeps its terminal running. */
+  terminalDrawers?: Partial<Record<RightPanelSurfaceType, TerminalDrawer>>;
   /** Kept with the thread so the layout survives a ChatView remount or a reload. */
   maximized?: true;
+}
+
+/** One terminal shared by every tab of a surface type, unlike a Terminal tab. */
+export interface TerminalDrawer {
+  terminalId: string;
+  open: boolean;
 }
 
 export interface ThreadPanelVisibility {
@@ -251,6 +259,12 @@ interface RightPanelStoreState {
   ) => void;
   activateTerminal: (ref: ScopedThreadRef, surfaceId: string, terminalId: string) => void;
   closeTerminal: (ref: ScopedThreadRef, surfaceId: string, terminalId: string) => void;
+  /** Shows a terminal below the type on screen, for all of its tabs. */
+  openTerminalDrawer: (ref: ScopedThreadRef, terminalId: string) => void;
+  /** Hides the drawer of the type on screen; its terminal keeps running. */
+  hideTerminalDrawer: (ref: ScopedThreadRef) => void;
+  /** Drops the drawer holding a terminal that was closed or exited. */
+  removeTerminalDrawer: (ref: ScopedThreadRef, terminalId: string) => void;
   activateSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
   /** Shows a type, restoring its last selected tab, or its empty state when it has none. */
   activateType: (ref: ScopedThreadRef, type: RightPanelSurfaceType) => void;
@@ -342,7 +356,9 @@ const attachmentSurface = (attachment: ChatFileAttachment): RightPanelSurface =>
   attachment,
 });
 
-const terminalSurface = (terminalId: string): RightPanelSurface => ({
+export type TerminalSurface = Extract<RightPanelSurface, { kind: "terminal" }>;
+
+export const terminalSurface = (terminalId: string): TerminalSurface => ({
   id: `terminal:${terminalId}`,
   kind: "terminal",
   resourceId: terminalId,
@@ -448,6 +464,7 @@ const isEmptyPanelState = (state: ThreadRightPanelState) =>
   state.surfaces.length === 0 &&
   !state.dismissedDeviceSurfaceIds?.length &&
   !state.seenAgentTerminalIds?.length &&
+  state.terminalDrawers === undefined &&
   state.maximized === undefined;
 
 /** Keeps the active type and each type's last tab in step with the selected surface. */
@@ -931,6 +948,42 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
+      openTerminalDrawer: (ref, terminalId) =>
+        set((state) =>
+          userAction(state, ref, (current) => {
+            const type = selectActiveRightPanelType(current);
+            if (type === null || type === "terminal") return current;
+            return {
+              ...current,
+              isOpen: true,
+              terminalDrawers: { ...current.terminalDrawers, [type]: { terminalId, open: true } },
+            };
+          }),
+        ),
+      hideTerminalDrawer: (ref) =>
+        set((state) =>
+          userAction(state, ref, (current) => {
+            const type = selectActiveRightPanelType(current);
+            const drawer = type === null ? undefined : current.terminalDrawers?.[type];
+            if (type === null || !drawer?.open) return current;
+            return {
+              ...current,
+              terminalDrawers: { ...current.terminalDrawers, [type]: { ...drawer, open: false } },
+            };
+          }),
+        ),
+      removeTerminalDrawer: (ref, terminalId) =>
+        set((state) =>
+          userAction(state, ref, (current) => {
+            const { terminalDrawers, ...rest } = current;
+            const entries = Object.entries(terminalDrawers ?? {});
+            const kept = entries.filter(([, drawer]) => drawer.terminalId !== terminalId);
+            if (kept.length === entries.length) return current;
+            return kept.length === 0
+              ? rest
+              : { ...rest, terminalDrawers: Object.fromEntries(kept) };
+          }),
+        ),
       activateSurface: (ref, surfaceId) =>
         set((state) =>
           userAction(state, ref, (current) =>
@@ -1303,4 +1356,11 @@ export function selectActiveRightPanelType(
 ): RightPanelSurfaceType | null {
   const selected = state.surfaces.find((surface) => surface.id === state.activeSurfaceId);
   return selected ? rightPanelSurfaceType(selected.kind) : (state.activeType ?? null);
+}
+
+/** The drawer of the type on screen, shown or hidden. Terminal tabs split in place instead. */
+export function selectActiveTerminalDrawer(state: ThreadRightPanelState): TerminalDrawer | null {
+  const type = selectActiveRightPanelType(state);
+  if (!state.isOpen || type === null || type === "terminal") return null;
+  return state.terminalDrawers?.[type] ?? null;
 }
