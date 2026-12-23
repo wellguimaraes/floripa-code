@@ -51,7 +51,6 @@ import {
   type ResolvedKeybindingsConfig,
   type SidebarProjectGroupingMode,
   resolveEnvironmentMachineKind,
-  ThreadId,
 } from "@t3tools/contracts";
 import {
   parseScopedThreadKey,
@@ -85,7 +84,6 @@ import { isMacPlatform } from "../lib/utils";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import {
-  readEnvironmentSupportsPinning,
   readThreadShell,
   useProjects,
   useVisibleThreadShells,
@@ -123,6 +121,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useDesktopUpdateState } from "../state/desktopUpdate";
 
+import { useThreadActionMenus } from "../hooks/useThreadActionMenu";
 import { useThreadActions } from "../hooks/useThreadActions";
 import { projectEnvironment } from "../state/projects";
 import { threadEnvironment, useEnvironmentThread } from "../state/threads";
@@ -201,7 +200,6 @@ import {
   useThreadJumpHintVisibility,
   ThreadStatusPill,
 } from "./Sidebar.logic";
-import { threadPinMenuItem } from "./threadActionMenu.logic";
 import { orderSidebarProjects, sidebarProjectVisibility } from "./sidebar/projectList";
 import {
   CompactThreadPullRequest,
@@ -353,10 +351,7 @@ interface SidebarThreadRowProps {
   ) => void;
   navigateToThread: (threadRef: ScopedThreadRef) => Promise<void>;
   handleMultiSelectContextMenu: (position: { x: number; y: number }) => Promise<void>;
-  handleThreadContextMenu: (
-    threadRef: ScopedThreadRef,
-    position: { x: number; y: number },
-  ) => Promise<void>;
+  handleThreadContextMenu: (threadRef: ScopedThreadRef, position: { x: number; y: number }) => void;
   clearSelection: () => void;
   commitRename: (
     threadRef: ScopedThreadRef,
@@ -625,24 +620,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       if (hasSelection) {
         clearSelection();
       }
-      void (async () => {
-        const result = await settlePromise(() =>
-          handleThreadContextMenu(threadRef, {
-            x: event.clientX,
-            y: event.clientY,
-          }),
-        );
-        if (result._tag === "Failure") {
-          const error = squashAtomCommandFailure(result);
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: "Thread action failed",
-              description: error instanceof Error ? error.message : "An error occurred.",
-            }),
-          );
-        }
-      })();
+      handleThreadContextMenu(threadRef, { x: event.clientX, y: event.clientY });
     },
     [clearSelection, handleMultiSelectContextMenu, handleThreadContextMenu, isSelected, threadRef],
   );
@@ -1071,10 +1049,7 @@ interface SidebarProjectThreadListProps {
   navigateToThread: (threadRef: ScopedThreadRef) => Promise<void>;
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
   handleMultiSelectContextMenu: (position: { x: number; y: number }) => Promise<void>;
-  handleThreadContextMenu: (
-    threadRef: ScopedThreadRef,
-    position: { x: number; y: number },
-  ) => Promise<void>;
+  handleThreadContextMenu: (threadRef: ScopedThreadRef, position: { x: number; y: number }) => void;
   clearSelection: () => void;
   commitRename: (
     threadRef: ScopedThreadRef,
@@ -1262,6 +1237,7 @@ interface SidebarProjectItemProps {
   newThreadShortcutLabel: string | null;
   handleNewThread: ReturnType<typeof useNewThreadHandler>;
   threadActions: ReturnType<typeof useThreadActions>;
+  openThreadMenu: ReturnType<typeof useThreadActionMenus>["openMenu"];
   threadJumpLabelByKey: ReadonlyMap<string, string>;
   attachThreadListAutoAnimateRef: (node: HTMLElement | null) => void;
   toggleSubagents: (projectKey: string, parentKey: string) => void;
@@ -1282,13 +1258,8 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     openPullRequestsInRightPanel,
     newThreadShortcutLabel,
     handleNewThread,
-    threadActions: {
-      archiveThread,
-      deleteThread,
-      markThreadUnread,
-      pinThread,
-      confirmAndUnpinThread,
-    },
+    threadActions: { archiveThread, deleteThread, markThreadUnread },
+    openThreadMenu,
     threadJumpLabelByKey,
     attachThreadListAutoAnimateRef,
     expandThreadListForProject,
@@ -1337,26 +1308,6 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
   const clearSelection = useThreadSelectionStore((state) => state.clearSelection);
   const removeFromSelection = useThreadSelectionStore((state) => state.removeFromSelection);
   const setSelectionAnchor = useThreadSelectionStore((state) => state.setAnchor);
-  const { copyToClipboard: copyThreadIdToClipboard } = useCopyToClipboard<{
-    threadId: ThreadId;
-  }>({
-    onCopy: (ctx) => {
-      toastManager.add({
-        type: "success",
-        title: "Thread ID copied",
-        description: ctx.threadId,
-      });
-    },
-    onError: (error) => {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: "Failed to copy thread ID",
-          description: error instanceof Error ? error.message : "An error occurred.",
-        }),
-      );
-    },
-  });
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{
     path: string;
   }>({
@@ -2381,164 +2332,30 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
   ]);
 
   const handleThreadContextMenu = useCallback(
-    async (threadRef: ScopedThreadRef, position: { x: number; y: number }) => {
-      const api = readLocalApi();
-      if (!api) return;
+    (threadRef: ScopedThreadRef, position: { x: number; y: number }) => {
       const threadKey = scopedThreadKey(threadRef);
-      const thread = sidebarThreadByKeyRef.current.get(threadKey) ?? null;
+      const thread = sidebarThreadByKeyRef.current.get(threadKey);
       if (!thread) return;
       const threadProject = memberProjectByScopedKey.get(
         scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
       );
-      const threadWorkspacePath =
-        thread.worktreePath ?? threadProject?.workspaceRoot ?? project.workspaceRoot ?? null;
-      const canOperateThread = readEnvironmentScope(
-        thread.environmentId,
-        AuthOrchestrationOperateScope,
-      );
-      const clicked = await api.contextMenu.show(
-        [
-          ...(thread.branch
-            ? [{ id: "new-thread-on-branch", label: `New thread on ${thread.branch}` }]
-            : []),
-          ...(readEnvironmentSupportsPinning(thread.environmentId)
-            ? [{ ...threadPinMenuItem(thread.pinnedAt != null), disabled: !canOperateThread }]
-            : []),
-          { id: "rename", label: "Rename thread", disabled: !canOperateThread },
-          { id: "mark-unread", label: "Mark unread" },
-          { id: "copy-path", label: "Copy Path" },
-          { id: "copy-thread-id", label: "Copy Thread ID" },
-          { id: "project-settings", label: "Project settings" },
-          {
-            id: "delete",
-            label: "Delete",
-            destructive: true,
-            icon: "trash",
-            disabled: !canOperateThread,
+      openThreadMenu(
+        {
+          threadRef,
+          projectCwd: threadProject?.workspaceRoot ?? project.workspaceRoot ?? null,
+          onStartRename: () => startThreadRename(threadKey, thread.title),
+          onOpenProjectSettings: () => {
+            if (isMobile) setOpenMobile(false);
           },
-        ],
+        },
         position,
       );
-
-      if (clicked === "project-settings") {
-        if (isMobile) setOpenMobile(false);
-        void router.navigate({
-          to: "/projects/$projectKey",
-          params: { projectKey: project.projectKey },
-        });
-        return;
-      }
-
-      if (clicked === "new-thread-on-branch") {
-        // Explicit branch carry-over: reuse the thread's worktree when it
-        // has one, otherwise its branch on the local checkout.
-        const result = await settlePromise(() =>
-          handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
-            branch: thread.branch,
-            worktreePath: thread.worktreePath,
-            envMode: thread.worktreePath ? "worktree" : "local",
-            startFromOrigin: false,
-          }),
-        );
-        if (result._tag === "Failure") {
-          const error = squashAtomCommandFailure(result);
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: "Could not create thread",
-              description: error instanceof Error ? error.message : "An error occurred.",
-            }),
-          );
-        }
-        return;
-      }
-
-      if (clicked === "pin" || clicked === "unpin") {
-        if (!checkTaskPermission(threadRef.environmentId)) return;
-        const result = await (clicked === "pin"
-          ? pinThread(threadRef)
-          : confirmAndUnpinThread(threadRef));
-        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-          const error = squashAtomCommandFailure(result);
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: `Failed to ${clicked} thread`,
-              description: error instanceof Error ? error.message : "An error occurred.",
-            }),
-          );
-        }
-        return;
-      }
-
-      if (clicked === "rename") {
-        startThreadRename(threadKey, thread.title);
-        return;
-      }
-
-      if (clicked === "mark-unread") {
-        markThreadUnread(threadRef);
-        return;
-      }
-      if (clicked === "copy-path") {
-        if (!threadWorkspacePath) {
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: "Path unavailable",
-              description: "This thread does not have a workspace path to copy.",
-            }),
-          );
-          return;
-        }
-        copyPathToClipboard(threadWorkspacePath, { path: threadWorkspacePath });
-        return;
-      }
-      if (clicked === "copy-thread-id") {
-        copyThreadIdToClipboard(thread.id, { threadId: thread.id });
-        return;
-      }
-      if (clicked !== "delete") return;
-      if (!checkTaskPermission(threadRef.environmentId)) return;
-      if (appSettingsConfirmThreadDelete) {
-        const confirmed = await api.dialogs.confirm(
-          [
-            `Delete thread "${thread.title}"?`,
-            "This permanently clears conversation history for this thread.",
-          ].join("\n"),
-          { variant: "destructive" },
-        );
-        if (!confirmed) {
-          return;
-        }
-      }
-      if (!checkTaskPermission(threadRef.environmentId)) return;
-      const result = await deleteThread(threadRef);
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Failed to delete thread",
-            description: error instanceof Error ? error.message : "An error occurred.",
-          }),
-        );
-      }
     },
     [
-      appSettingsConfirmThreadDelete,
-      pinThread,
-      confirmAndUnpinThread,
-      copyPathToClipboard,
-      copyThreadIdToClipboard,
-      deleteThread,
-      handleNewThread,
       isMobile,
-      markThreadUnread,
       memberProjectByScopedKey,
-      project.projectKey,
+      openThreadMenu,
       project.workspaceRoot,
-      router,
       setOpenMobile,
       startThreadRename,
     ],
@@ -3126,6 +2943,7 @@ interface SidebarProjectsContentProps {
   handleProjectDragCancel: (event: DragCancelEvent) => void;
   handleNewThread: ReturnType<typeof useNewThreadHandler>;
   threadActions: ReturnType<typeof useThreadActions>;
+  openThreadMenu: ReturnType<typeof useThreadActionMenus>["openMenu"];
   sortedProjects: readonly SidebarProjectSnapshot[];
   expandedThreadListsByProject: ReadonlySet<string>;
   expandedSubagentsByProject: ReadonlyMap<string, ReadonlySet<string>>;
@@ -3169,6 +2987,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
     handleProjectDragCancel,
     handleNewThread,
     threadActions,
+    openThreadMenu,
     sortedProjects,
     expandedThreadListsByProject,
     activeRouteProjectKey,
@@ -3321,6 +3140,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
                         newThreadShortcutLabel={newThreadShortcutLabel}
                         handleNewThread={handleNewThread}
                         threadActions={threadActions}
+                        openThreadMenu={openThreadMenu}
                         threadJumpLabelByKey={threadJumpLabelByKey}
                         attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
                         expandThreadListForProject={expandThreadListForProject}
@@ -3356,6 +3176,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
                 newThreadShortcutLabel={newThreadShortcutLabel}
                 handleNewThread={handleNewThread}
                 threadActions={threadActions}
+                openThreadMenu={openThreadMenu}
                 threadJumpLabelByKey={threadJumpLabelByKey}
                 attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
                 expandThreadListForProject={expandThreadListForProject}
@@ -3410,6 +3231,7 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
   const updateSettings = useUpdateClientSettings();
   const handleNewThread = useNewThreadHandler();
   const threadActions = useThreadActions();
+  const { openMenu: openThreadMenu } = useThreadActionMenus();
   const { isMobile, setOpenMobile } = useSidebar();
   const routeTarget = useParams({
     strict: false,
@@ -4026,6 +3848,7 @@ export default function ProjectSidebar({ traditional }: { traditional: boolean }
         handleProjectDragCancel={handleProjectDragCancel}
         handleNewThread={handleNewThread}
         threadActions={threadActions}
+        openThreadMenu={openThreadMenu}
         sortedProjects={sortedProjects}
         expandedThreadListsByProject={expandedThreadListsByProject}
         expandedSubagentsByProject={expandedSubagentsByProject}
