@@ -20,6 +20,7 @@ function deferred<T>() {
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
+  threads: [] as unknown[],
   completed: deferred<void>(),
   show: vi.fn<
     (
@@ -65,6 +66,7 @@ vi.mock("../state/entities", () => ({
     runtime: null,
     latestRun: null,
   }),
+  readThreadShells: () => state.threads,
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
@@ -169,6 +171,7 @@ const createMenu = () =>
 beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
+  state.threads = [];
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -230,5 +233,32 @@ describe("thread menu permissions", () => {
     createMenu().openMenu(position);
     await state.completed.promise;
     expect(state.effects).toEqual([effect]);
+  });
+});
+
+describe("idle sub-threads", () => {
+  const subagent = (id: string, status: string) => ({
+    id,
+    environmentId: "secondary",
+    archivedAt: null,
+    lineage: { parentThreadId: "thread", relationshipToParent: "subagent" },
+    runtime: { status },
+    pendingBackgroundTasks: [],
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+  });
+  const offered = () => {
+    createMenu().openMenu(position);
+    return state.show.mock.calls[0]![0].find((item) => item.id === "archive-idle-subthreads");
+  };
+
+  it("offers to archive only the idle ones", () => {
+    state.threads = [subagent("idle", "completed"), subagent("busy", "running")];
+    expect(offered()?.label).toBe("Archive idle sub-threads (1)");
+  });
+
+  it("is absent while every sub-thread works", () => {
+    state.threads = [subagent("busy", "running")];
+    expect(offered()).toBeUndefined();
   });
 });

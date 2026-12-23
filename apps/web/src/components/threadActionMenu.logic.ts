@@ -32,6 +32,7 @@ export type ThreadActionMenuId =
   | "copy-branch"
   | "copy-thread-id"
   | "archive"
+  | "archive-idle-subthreads"
   | "delete";
 
 export type DraftActionMenuId =
@@ -105,6 +106,8 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
   /** An active, non-subagent thread on a server and connection that can move it. */
   readonly canMoveWorkspace?: boolean;
+  /** Idle subagents under this thread, at any depth. */
+  readonly idleSubthreadCount?: number;
   /** Present when the server supports tags: every tag worth offering, and the thread's own. */
   readonly tags?: {
     readonly known: ReadonlyArray<string>;
@@ -291,6 +294,15 @@ export function buildThreadActionMenuItems(
       icon: "archive",
       separatorBefore: true,
     },
+    ...(state.idleSubthreadCount
+      ? [
+          {
+            id: "archive-idle-subthreads" as const,
+            label: `Archive idle sub-threads (${state.idleSubthreadCount})`,
+            icon: "archive",
+          },
+        ]
+      : []),
     {
       id: "delete",
       label: "Delete",

@@ -2,7 +2,10 @@ import type { ContextMenuItem } from "@t3tools/contracts";
 
 import type { ThreadActionMenuId } from "../threadActionMenu.logic";
 
-/** Sidebar-shelf actions the world has no place for: no pinned, snoozed or unread lists. */
+/**
+ * Sidebar-shelf actions the world has no place for: no pinned, snoozed or unread lists.
+ * Idle subagents are archived from their agent's own menu, which shows them leaving.
+ */
 const WORLD_HIDDEN_ACTIONS: ReadonlySet<ThreadActionMenuId> = new Set([
   "pin",
   "unpin",
@@ -11,6 +14,7 @@ const WORLD_HIDDEN_ACTIONS: ReadonlySet<ThreadActionMenuId> = new Set([
   "snooze",
   "unsnooze",
   "mark-unread",
+  "archive-idle-subthreads",
 ]);
 
 /**

@@ -135,6 +135,7 @@ import {
   getThreadKeysToDeselectAfterDelete,
   useThreadSelectionStore,
 } from "../threadSelectionStore";
+import { readIdleSubthreads, useArchiveIdleSubthreads } from "../hooks/useThreadActionMenu";
 import {
   canMoveThreadWorkspace,
   canTurnThreadIntoProject,
@@ -2419,6 +2420,7 @@ export default function Sidebar() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
+  const archiveIdleSubthreads = useArchiveIdleSubthreads();
   const sidebarProjectSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const workingShelfEnabled = useClientSettings((s) => s.sidebarWorkingShelfEnabled);
@@ -4698,6 +4700,7 @@ export default function Sidebar() {
               snoozePresets,
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canMoveWorkspace: canMoveThreadWorkspace(threadRef),
+              idleSubthreadCount: readIdleSubthreads(threadRef).count,
               ...(tagState ? { tags: tagState } : {}),
             }),
             position,
@@ -4900,6 +4903,9 @@ export default function Sidebar() {
             }
             return;
           }
+          case "archive-idle-subthreads":
+            await archiveIdleSubthreads(threadRef);
+            return;
           case "delete": {
             if (confirmThreadDelete) {
               const confirmed = await settlePromise(() =>
@@ -4933,6 +4939,7 @@ export default function Sidebar() {
       })();
     },
     [
+      archiveIdleSubthreads,
       archiveThread,
       attemptPin,
       attemptSettle,
