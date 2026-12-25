@@ -5571,10 +5571,11 @@ export default function ChatView(props: ChatViewProps) {
       if (!activeThreadRef) return;
       const store = useRightPanelStore.getState();
       const current = selectThreadRightPanelState(store.byPanelKey, activeThreadRef);
-      // Picking the type already on screen hides the panel, unless it is all that is shown.
+      // Picking the type already on screen hides the panel, unless the world's frame has the
+      // chat collapsed and it is all that is shown.
       if (
         current.isOpen &&
-        current.maximized !== true &&
+        (current.maximized !== true || !worldChatShown) &&
         selectActiveRightPanelType(current) === type
       ) {
         closePreviewPanel();
@@ -5611,6 +5612,7 @@ export default function ChatView(props: ChatViewProps) {
       hasTerminalWriteAccess,
       isGitRepo,
       isServerThread,
+      worldChatShown,
     ],
   );
   const toggleRightPanel = useCallback(() => {
@@ -11226,7 +11228,8 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControlProps = {
     // Terminal tabs have their own split button.
     showTerminalControl: !terminalPanelOpen,
-    rightPanelControlOverRail: !shouldUsePlanSidebarSheet,
+    // Beside the inline panel, the type rail opens and hides it.
+    showRightPanelControl: shouldUsePlanSidebarSheet,
     terminalAvailable:
       activeProject !== null &&
       (canOperateTerminal || !rightPanelOpen || activeTerminalDrawer !== null),
@@ -11272,6 +11275,8 @@ export default function ChatView(props: ChatViewProps) {
         // Keep one viewport anchor inside the header's no-drag region. The
         // header can shrink behind the right panel without moving the controls.
         "pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
+        // Stops short of the type rail's divider.
+        !shouldUsePlanSidebarSheet && "pr-11",
       )}
       data-workspace-titlebar-controls
     >
@@ -12140,10 +12145,7 @@ export default function ChatView(props: ChatViewProps) {
             surfaces={rightPanelState.surfaces}
             activeType={null}
             onActivateType={activateRightPanelType}
-            className={cn(
-              "border-border border-l",
-              !worldChatShown && "pt-(--workspace-topbar-height)",
-            )}
+            className="border-border border-l"
           />
         ) : null}
         {rightPanelPresent && shouldUsePlanSidebarSheet && activeThreadRef ? (

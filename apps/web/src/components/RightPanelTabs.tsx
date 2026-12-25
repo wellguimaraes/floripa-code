@@ -1033,8 +1033,8 @@ export const RIGHT_PANEL_TYPE_RAIL_WIDTH = "2.75rem";
 
 /**
  * The column of surface types beside the panel. Each type shows how many tabs
- * it holds; picking one shows its tabs. It stays visible while the panel is
- * hidden so any type is one click away.
+ * it holds; picking one shows its tabs, and picking it again hides the panel.
+ * It stays visible while the panel is hidden so any type is one click away.
  */
 export function RightPanelTypeRail(
   props: RightPanelTypeAvailability & {
@@ -1063,8 +1063,9 @@ export function RightPanelTypeRail(
         const Icon = meta.icon;
         const count = counts.get(type) ?? 0;
         if (count === 0 && props.neverAvailable?.includes(type)) return null;
-        const enabled = count > 0 || surfaceTypeAvailable(type, props);
         const active = props.activeType === type;
+        // The type on screen stays clickable even when unavailable, as that hides the panel.
+        const enabled = active || count > 0 || surfaceTypeAvailable(type, props);
         // Diff and Files are always there once picked, so a count would say nothing.
         const shownCount = type === "diff" || type === "files" ? 0 : count;
         // In use reads amber: a type with open tabs, or Diff while the checkout has changes.
@@ -2119,10 +2120,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             {...(props.diffHasChanges === undefined
               ? {}
               : { diffHasChanges: props.diffHasChanges })}
-            className={cn(
-              "border-border border-l",
-              reservesTitleBarControls && "pt-(--workspace-topbar-height)",
-            )}
+            className="border-border border-l"
             activeType={activeType}
             onActivateType={props.onActivateType}
           />

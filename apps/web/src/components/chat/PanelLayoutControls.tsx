@@ -5,8 +5,6 @@ import { memo, type ReactElement } from "react";
 
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
-import { cn } from "~/lib/utils";
-
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
@@ -17,8 +15,6 @@ export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
-  /** The right panel toggle sits over the type rail, so the others stop short of its divider. */
-  rightPanelControlOverRail?: boolean;
   rightPanelMaximized?: boolean;
   terminalAvailable: boolean;
   terminalOpen: boolean;
@@ -43,7 +39,6 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
   showTerminalControl = true,
   showRightPanelControl = true,
-  rightPanelControlOverRail = false,
   rightPanelMaximized = false,
   terminalAvailable,
   terminalOpen,
@@ -135,9 +130,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       ) : null}
       {showRightPanelControl ? (
         <Tooltip>
-          <TooltipTrigger
-            render={<span className={cn("flex shrink-0", rightPanelControlOverRail && "ml-3")} />}
-          >
+          <TooltipTrigger render={<span className="flex shrink-0" />}>
             <Toggle
               className="shrink-0 [-webkit-app-region:no-drag]"
               pressed={rightPanelOpen}
