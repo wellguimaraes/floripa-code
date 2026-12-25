@@ -18,7 +18,6 @@ import {
 import { confirmAndInstallDesktopUpdate, downloadDesktopUpdate } from "../desktopUpdate.toast";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   DesktopUpdateStatusIcon,
@@ -104,11 +103,12 @@ function SidebarUpdateArchitectureWarningContent() {
   );
 }
 
-export function SidebarUpdatePill() {
-  return isElectron ? <SidebarUpdateControl /> : null;
+/** Checks for, downloads and installs desktop updates. `popupSide` points into the window. */
+export function SidebarUpdatePill({ popupSide }: { readonly popupSide: "top" | "bottom" }) {
+  return isElectron ? <SidebarUpdateControl popupSide={popupSide} /> : null;
 }
 
-function SidebarUpdateControl() {
+function SidebarUpdateControl({ popupSide }: { readonly popupSide: "top" | "bottom" }) {
   const state = useDesktopUpdateState();
   const [isActionPending, setIsActionPending] = useState(false);
   const [checkAnimationKey, setCheckAnimationKey] = useState(0);
@@ -275,72 +275,66 @@ function SidebarUpdateControl() {
   );
 
   return (
-    <SidebarMenuItem className="ml-auto shrink-0">
-      <Popover
-        handle={releaseNotesPopoverHandle}
-        onOpenChange={(open, details) => {
-          if (open && !showReleaseNotesPopover) {
-            details.cancel();
-            return;
-          }
-          handleSidebarUpdateReleaseNotesPopoverOpenChange(open, details);
-        }}
-      >
-        <Tooltip disabled={showReleaseNotesPopover}>
-          <TooltipTrigger
-            id={releaseNotesTriggerId}
-            render={
-              <PopoverTrigger
-                {...(!showReleaseNotesPopover
-                  ? {
-                      "aria-controls": undefined,
-                      "aria-expanded": undefined,
-                      "aria-haspopup": undefined,
-                    }
-                  : {})}
-                closeDelay={150}
-                handle={releaseNotesPopoverHandle}
-                id={releaseNotesTriggerId}
-                openOnHover={showReleaseNotesPopover}
-                render={updateButton}
-              />
-            }
-          />
-          {!showReleaseNotesPopover ? (
-            <TooltipPopup
-              align="center"
-              side="top"
-              variant={showUpdateDetails ? "glass" : "default"}
-            >
-              {tooltip}
-            </TooltipPopup>
-          ) : null}
-        </Tooltip>
-        {showReleaseNotesPopover && state ? (
-          <PopoverPopup
-            align="center"
-            aria-label="Nightly update release notes"
-            initialFocus={false}
-            onKeyDownCapture={(event) => {
-              if (
-                event.key === "Escape" &&
-                releaseNotesPopupRef.current?.contains(document.activeElement)
-              ) {
-                suppressReleaseNotesFocusOpen.current = true;
-              }
-            }}
-            ref={releaseNotesPopupRef}
-            side="top"
-            tooltipStyle
-          >
-            <SidebarUpdateReleaseNotes
-              shell={window.desktopBridge}
-              state={state}
-              tooltip={tooltip}
+    <Popover
+      handle={releaseNotesPopoverHandle}
+      onOpenChange={(open, details) => {
+        if (open && !showReleaseNotesPopover) {
+          details.cancel();
+          return;
+        }
+        handleSidebarUpdateReleaseNotesPopoverOpenChange(open, details);
+      }}
+    >
+      <Tooltip disabled={showReleaseNotesPopover}>
+        <TooltipTrigger
+          id={releaseNotesTriggerId}
+          render={
+            <PopoverTrigger
+              {...(!showReleaseNotesPopover
+                ? {
+                    "aria-controls": undefined,
+                    "aria-expanded": undefined,
+                    "aria-haspopup": undefined,
+                  }
+                : {})}
+              closeDelay={150}
+              handle={releaseNotesPopoverHandle}
+              id={releaseNotesTriggerId}
+              openOnHover={showReleaseNotesPopover}
+              render={updateButton}
             />
-          </PopoverPopup>
+          }
+        />
+        {!showReleaseNotesPopover ? (
+          <TooltipPopup
+            align="center"
+            side={popupSide}
+            variant={showUpdateDetails ? "glass" : "default"}
+          >
+            {tooltip}
+          </TooltipPopup>
         ) : null}
-      </Popover>
-    </SidebarMenuItem>
+      </Tooltip>
+      {showReleaseNotesPopover && state ? (
+        <PopoverPopup
+          align="center"
+          aria-label="Nightly update release notes"
+          initialFocus={false}
+          onKeyDownCapture={(event) => {
+            if (
+              event.key === "Escape" &&
+              releaseNotesPopupRef.current?.contains(document.activeElement)
+            ) {
+              suppressReleaseNotesFocusOpen.current = true;
+            }
+          }}
+          ref={releaseNotesPopupRef}
+          side={popupSide}
+          tooltipStyle
+        >
+          <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} tooltip={tooltip} />
+        </PopoverPopup>
+      ) : null}
+    </Popover>
   );
 }

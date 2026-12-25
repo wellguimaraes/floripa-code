@@ -4,6 +4,7 @@ import { isElectron } from "../env";
 import { ThreadRouteView } from "./ThreadRouteView";
 import { ViewModeButton } from "./ViewModeButton";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
+import { WorkspaceUtilityActions } from "./WorkspaceUtilityActions";
 import { useWorkspaceRoute } from "./world/worldRoute";
 import { WorldUsageBar } from "./world/WorldUsageBar";
 
@@ -26,6 +27,7 @@ export function ThreadWorkspace() {
         <WorkspacePageHeader electron={isElectron} className="border-b bg-background">
           <ViewModeButton to="world" />
           <WorldUsageBar placement="workspace" />
+          <WorkspaceUtilityActions />
         </WorkspacePageHeader>
       ) : null}
       {target ? <ThreadRouteView target={target} /> : <Outlet />}

@@ -23,6 +23,7 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("../hooks/useMediaQuery", () => ({ useIsMobile: () => route.narrow }));
 vi.mock("./world/WorldLayout", () => ({ WorldLayout: () => "map" }));
 vi.mock("./world/WorldUsageBar", () => ({ WorldUsageBar: () => <output>usage</output> }));
+vi.mock("./WorkspaceUtilityActions", () => ({ WorkspaceUtilityActions: () => null }));
 vi.mock("./ThreadRouteView", () => ({
   ThreadRouteView: ({ target }: { target: ThreadRouteTarget }) =>
     target.kind === "server" ? target.threadRef.threadId : target.draftId,
